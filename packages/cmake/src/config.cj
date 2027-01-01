@@ -354,8 +354,8 @@ public class Config {
                     }
                     flags.add(all: tool.targetArgs)
                 } catch (e: CcException) {
-                    // A project written in C alone does not need a C++ compiler.
-                    if (!cpp) {
+                    // Only implicit C++ discovery is optional for C-only projects.
+                    if (!cpp || chain.targetedVariable("CXX").isSome()) {
                         throw CMakeException(e.message)
                     }
                 }

@@ -25,7 +25,7 @@ class ParseTest {
         @Expect(flags.defines.get("A") == Some(None<String>), true)
         @Expect(flags.defines.get("B") == Some(Some("1=2")), true)
         @Expect(flags.linkPaths.toArray(), [Path("/lib")])
-        @Expect(flags.libs.toArray(), ["foo", "bar"])
+        @Expect(flags.libs.toArray(), ["foo", "foo", "bar"])
         @Expect(flags.frameworkPaths.toArray(), [Path("/fw")])
         @Expect(flags.frameworks.toArray(), ["Cocoa", "Metal"])
         @Expect(flags.linkArgs.toArray(), ["-Wl,-rpath,/lib"])
@@ -78,6 +78,24 @@ class ConfigTest {
                 case NotFound => "not found"
             }
         }
+    }
+
+    @TestCase
+    func preservesOrderedLinkInputs(): Unit {
+        // Echo a fixed token stream without relying on a particular pkg-config's deduplication.
+        variables["PKG_CONFIG"] = "/bin/echo"
+        let library = config().arg("-Wl,--start-group -la -lb -la -Wl,--end-group /lib/a.a /lib/a.a")
+            .arg("-framework Cocoa -Wl,-framework,Cocoa -Xlinker -z -Xlinker now -Wl,-s -Wl,-s").probe("demo")
+        @Expect(library.libs, ["a", "b", "a"])
+        @Expect(library.frameworks, ["Cocoa", "Cocoa"])
+        @Expect(library.linkArgs, ["-Wl,--start-group", "-Wl,--end-group", "-Xlinker", "-z", "-Xlinker", "now",
+            "-Wl,-s", "-Wl,-s"])
+        @Expect(!library.cflags.contains("-Xlinker"))
+        @Expect(lines.toArray(), ["cjpm::link-arg=-Wl,--start-group", "cjpm::link-lib=a", "cjpm::link-lib=b",
+            "cjpm::link-lib=a", "cjpm::link-arg=-Wl,--end-group", "cjpm::link-arg=/lib/a.a", "cjpm::link-arg=/lib/a.a",
+            "cjpm::link-lib=framework=Cocoa", "cjpm::link-lib=framework=Cocoa", "cjpm::link-arg=-Xlinker",
+            "cjpm::link-arg=-z", "cjpm::link-arg=-Xlinker", "cjpm::link-arg=now", "cjpm::link-arg=-Wl,-s",
+            "cjpm::link-arg=-Wl,-s"])
     }
 
     @TestCase

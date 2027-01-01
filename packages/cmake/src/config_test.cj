@@ -151,6 +151,25 @@ class ConfigTest {
     }
 
     @TestCase
+    func rejectsMissingTargetCxx(): Unit {
+        variables["TARGET_CC"] = findExecutable("cc").getOrThrow().toString()
+        variables["CXX"] = "c++"
+        variables["CXX_aarch64_linux_gnu"] = root.join("missing-cxx").toString()
+        let error = @AssertThrows(configure(config(), "aarch64-linux-gnu"))
+        @Expect(error is CMakeException)
+        @Expect(error.message.contains("missing-cxx"))
+    }
+
+    @TestCase
+    func permitsCOnlyWithoutCxx(): Unit {
+        variables["CC"] = findExecutable("cc").getOrThrow().toString()
+        variables["PATH"] = root.toString()
+        let args = configure(config(), LINUX)
+        @Expect(args.contains("-DCMAKE_C_COMPILER=${variables["CC"]}"))
+        @Expect(!(args |> any {arg: String => arg.startsWith("-DCMAKE_CXX_COMPILER=")}))
+    }
+
+    @TestCase
     func configuresMinGW(): Unit {
         if (findExecutable("x86_64-w64-mingw32-gcc").isNone()) {
             return
@@ -232,7 +251,8 @@ class ConfigTest {
         @Expect(symbols(library).contains("greet"))
         config().alwaysConfigure(false).define("GREET_LOUD", "ON").build()
         @Expect(!symbols(library).contains("greet_loud"))
-        config().define("GREET_LOUD", "ON").build()
+        // CMake can skip the install when both archives have the same whole-second timestamp.
+        config().env("CMAKE_INSTALL_ALWAYS", "1").define("GREET_LOUD", "ON").build()
         @Expect(symbols(library).contains("greet_loud"))
     }
 }

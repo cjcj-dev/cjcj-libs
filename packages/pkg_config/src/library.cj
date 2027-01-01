@@ -42,7 +42,7 @@ public class Library {
     public let includePaths: Array<Path>
     /** Macros from `-D`; the value is `None` for a plain `-DNAME`. */
     public let defines: Map<String, ?String>
-    /** Remaining `-Wl,` options. */
+    /** Remaining `-Wl,` options and `-Xlinker` argument pairs, in order. */
     public let linkArgs: Array<String>
     /** Libraries given by path, such as `/opt/lib/libfoo.a`. */
     public let linkFiles: Array<Path>
@@ -64,7 +64,15 @@ public class Library {
     }
 }
 
+enum LinkInput {
+    | NamedLib(String)
+    | FrameworkLib(String)
+    | LibraryFile(Path)
+    | RawArg(String)
+}
+
 class ParsedFlags {
+    let inputs = ArrayList<LinkInput>()
     let libs = ArrayList<String>()
     let linkPaths = ArrayList<Path>()
     let frameworks = ArrayList<String>()
@@ -81,10 +89,16 @@ class ParsedFlags {
         while (i < words.size) {
             let word = words[i]
             i++
-            if (["-framework", "-isystem", "-iquote", "-idirafter"].contains(word)) {
+            if (word == "-Xlinker") {
+                addInput(RawArg(word))
+                if (i < words.size) {
+                    addInput(RawArg(words[i]))
+                    i++
+                }
+            } else if (["-framework", "-isystem", "-iquote", "-idirafter"].contains(word)) {
                 if (i < words.size) {
                     if (word == "-framework") {
-                        addUnique(frameworks, words[i])
+                        addInput(FrameworkLib(words[i]))
                     } else {
                         addUnique(includePaths, Path(words[i]))
                         cflags.add(word)
@@ -105,6 +119,17 @@ class ParsedFlags {
         }
     }
 
+    // Keep the lookup fields in sync without losing interleaving or repetitions.
+    private func addInput(input: LinkInput): Unit {
+        inputs.add(input)
+        match (input) {
+            case NamedLib(name) => libs.add(name)
+            case FrameworkLib(name) => frameworks.add(name)
+            case LibraryFile(path) => linkFiles.add(path)
+            case RawArg(arg) => linkArgs.add(arg)
+        }
+    }
+
     private func parseShortOption(word: String): Unit {
         let value = word[2..]
         let linkOnly = word.startsWith("-L") || word.startsWith("-l") || word == "-rdynamic" || word == "-static"
@@ -115,7 +140,7 @@ class ParsedFlags {
             case "-L" => addUnique(linkPaths, Path(value))
             case "-F" => addUnique(frameworkPaths, Path(value))
             case "-I" => addUnique(includePaths, Path(value))
-            case "-l" => addUnique(libs, value)
+            case "-l" => addInput(NamedLib(value))
             case "-D" =>
                 match (value.indexOf("=")) {
                     case Some(at) => defines[value[0..at]] = Some(value[at + 1..])
@@ -124,7 +149,7 @@ class ParsedFlags {
             case _ =>
                 let path = Path(word)
                 if (path.isAbsolute() && isLibraryFile(path.fileName)) {
-                    addUnique(linkFiles, path)
+                    addInput(LibraryFile(path))
                 }
         }
     }
@@ -132,9 +157,9 @@ class ParsedFlags {
     private func parseLinkerOption(word: String): Unit {
         let parts = word.split(",", removeEmpty: true)
         if (parts.size == 3 && parts[1] == "-framework") {
-            addUnique(frameworks, parts[2])
+            addInput(FrameworkLib(parts[2]))
         } else if (parts.size > 1) {
-            linkArgs.add(word)
+            addInput(RawArg(word))
         }
     }
 }

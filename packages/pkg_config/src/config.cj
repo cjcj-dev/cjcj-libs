@@ -128,7 +128,7 @@ public class Config {
         let version = run(program, childEnv, ["--modversion", name]).trimAscii()
         let library = Library(flags, version)
         if (printMetadata) {
-            emitLink(library, isStatic, variables)
+            emitLink(flags, isStatic, variables)
         }
         library
     }
@@ -212,29 +212,27 @@ public class Config {
         output.stdout
     }
 
-    private func emitLink(library: Library, isStatic: Bool, variables: TargetVariables): Unit {
+    private func emitLink(flags: ParsedFlags, isStatic: Bool, variables: TargetVariables): Unit {
         let systemRoot = Path(variables.targeted("PKG_CONFIG_SYSROOT_DIR") ?? "/usr")
-        for (dir in library.linkPaths) {
+        let paths = flags.linkPaths.toArray()
+        for (dir in paths) {
             directives.linkSearch(dir, kind: SearchKind.Native)
         }
-        for (dir in library.frameworkPaths) {
+        for (dir in flags.frameworkPaths) {
             directives.linkSearch(dir, kind: SearchKind.FrameworkDir)
         }
-        for (name in library.libs) {
-            if (isStatic && hasStaticArchive(name, library.linkPaths, systemRoot)) {
-                directives.linkLib(name, kind: LinkKind.Static)
-            } else {
-                directives.linkLib(name)
+        for (input in flags.inputs) {
+            match (input) {
+                case NamedLib(name) =>
+                    if (isStatic && hasStaticArchive(name, paths, systemRoot)) {
+                        directives.linkLib(name, kind: LinkKind.Static)
+                    } else {
+                        directives.linkLib(name)
+                    }
+                case FrameworkLib(name) => directives.linkLib(name, kind: LinkKind.Framework)
+                case LibraryFile(file) => directives.linkArg(file.toString())
+                case RawArg(argument) => directives.linkArg(argument)
             }
-        }
-        for (file in library.linkFiles) {
-            directives.linkArg(file.toString())
-        }
-        for (name in library.frameworks) {
-            directives.linkLib(name, kind: LinkKind.Framework)
-        }
-        for (argument in library.linkArgs) {
-            directives.linkArg(argument)
         }
     }
 }
