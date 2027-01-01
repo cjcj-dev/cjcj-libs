@@ -3,6 +3,7 @@ package autocfg
 import build_env.*
 import cc.{Build, Tool}
 import std.collection.ArrayList
+import std.convert.*
 import std.fs.*
 
 public enum Compiler {
@@ -16,13 +17,17 @@ public class AutoCfg {
     private let directives: Directives
     private let shortCfg: Bool
     private let compiler: Compiler
+    private let triple: ?String
 
+    /** `target` defaults to `CJPM_TARGET`, then `TARGET`. */
     public init(compiler!: Compiler = Compiler.Cjc, env!: BuildEnv = BuildEnv.current,
-        directives!: Directives = Directives.stdout, shortCfg!: Bool = false) {
+        directives!: Directives = Directives.stdout, shortCfg!: Bool = false,
+        target!: ?String = None) {
         this.compiler = compiler
         this.env = env
         this.directives = directives
         this.shortCfg = shortCfg
+        triple = target
     }
 
     /** First line of the selected compiler's --version output. */
@@ -75,14 +80,49 @@ public class AutoCfg {
         }
         if (supported) {
             if (let Some(key) <- cfg) {
-                if (shortCfg) {
-                    directives.cjCfg(key)
-                } else {
-                    directives.cjcCfg(key)
-                }
+                emitCfg(key)
             }
         }
         supported
+    }
+
+    /** Prints a cfg directive without probing anything. */
+    public func emitCfg(key: String, value!: ?String = None): Unit {
+        if (shortCfg) {
+            directives.cjCfg(key, value: value)
+        } else {
+            directives.cjcCfg(key, value: value)
+        }
+    }
+
+    /** Prints `cfg` if the compiler accepts `flag`; returns whether it does. */
+    public func emitFlagCfg(flag: String, cfg: String): Bool {
+        probeFlag(flag, cfg: cfg)
+    }
+
+    /**
+     * Whether the compiler is at least version `minimum`, such as `1.1.0`. Only the numeric
+     * part counts, so `1.3.0-alpha` satisfies `1.3.0`.
+     */
+    public func probeVersion(minimum: String, cfg!: ?String = None): Bool {
+        let wanted = numericVersion(minimum) ?? throw IllegalArgumentException("`${minimum}` is not a version")
+        let text = version()
+        let actual = findVersion(text) ?? throw BuildEnvException("no version number in `${text}`")
+        let supported = atLeast(actual, wanted)
+        if (supported) {
+            if (let Some(key) <- cfg) {
+                emitCfg(key)
+            }
+        }
+        supported
+    }
+
+    /** Whether cjc can import `path`, such as `std.net.http.*` or `std.fs.Path`. */
+    public func probeImport(path: String, cfg!: ?String = None): Bool {
+        match (compiler) {
+            case Cjc => probe("package probe\nimport ${path}\n", flags: ["-Woff", "all"], cfg: cfg)
+            case Cc => probe("#include <${path}>\n", cfg: cfg)
+        }
     }
 
     private func withScratch<T>(body: (Path) -> T): T {
@@ -95,7 +135,7 @@ public class AutoCfg {
     }
 
     private func targetTriple(): String {
-        env.get("CJPM_TARGET") ?? env.target()
+        triple ?? env.effectiveTarget()
     }
 
     private func cjcProgram(): String {
@@ -106,4 +146,35 @@ public class AutoCfg {
         // Reuse cc's launchers, target-specific CC/CFLAGS and SDK selection.
         Build(env).outDir(dir).target(targetTriple()).cjpmMetadata(false).getCompiler()
     }
+}
+
+/** First word of a `--version` line that starts like a version number. */
+func findVersion(text: String): ?Array<Int64> {
+    for (word in text.split(" ", removeEmpty: true)) {
+        if (word.contains(".")) {
+            if (let Some(version) <- numericVersion(word)) {
+                return version
+            }
+        }
+    }
+    None
+}
+
+private func numericVersion(text: String): ?Array<Int64> {
+    let numbers = ArrayList<Int64>()
+    for (part in text.split("-")[0].split(".")) {
+        numbers.add(Int64.tryParse(part) ?? return None)
+    }
+    numbers.toArray()
+}
+
+func atLeast(actual: Array<Int64>, wanted: Array<Int64>): Bool {
+    for (i in 0..max(actual.size, wanted.size)) {
+        let left = actual.get(i) ?? 0
+        let right = wanted.get(i) ?? 0
+        if (left != right) {
+            return left > right
+        }
+    }
+    true
 }
