@@ -1,5 +1,6 @@
 package fs_glob
 
+import build_env.Directives
 import std.collection.*
 import std.env.{getTempDirectory}
 import std.fs.*
@@ -29,7 +30,21 @@ class GlobMatchTest {
         ("{src,lib}/{a,b{1,2}}.c", "lib/b2.c", true),
         ("{src,lib}/{a,b{1,2}}.c", "lib/b.c", false),
         ("*a*b*", "xxaxxbxx", true),
-        ("./src/a.c", "src/a.c", true)
+        ("./src/a.c", "src/a.c", true),
+        ("[^a-c]1", "b1", false),
+        ("[^a-c]1", "d1", true),
+        ("[a^]", "^", true),
+        ("[a-]", "-", true),
+        ("[一-三]x", "三x", true),
+        ("[一-三]x", "乙x", false),
+        ("[丁]", "丂", false),
+        ("a\\*b", "a*b", true),
+        ("a\\*b", "axb", false),
+        ("\\**", "*ab", true),
+        ("[\\]a]", "]", true),
+        ("\\{a,b\\}", "{a,b}", true),
+        ("{a\\,b,c}", "a,b", true),
+        ("[{]x", "{x", true)
     ]]
     func matches(row: (String, String, Bool)): Unit {
         @Expect(globMatches(row[0], row[1]), row[2])
@@ -37,10 +52,74 @@ class GlobMatchTest {
 
     @TestCase
     func rejectsMalformedPatterns(): Unit {
-        for (pattern in ["", "/abs/*.c", "../*.c", "a**b", "[ab", "{a,b", "a}"]) {
+        for (pattern in ["", "/abs/*.c", "../*.c", "a**b", "[ab", "{a,b", "a}", "a\\"]) {
             let invalid = @AssertThrows(globMatches(pattern, "x"))
             @Expect(invalid is GlobException)
         }
+    }
+}
+
+@Test
+class GlobWalkTest {
+    private var root = Path(".")
+
+    @BeforeEach
+    func setUp(): Unit {
+        root = canonicalize(Directory.createTemp(getTempDirectory()))
+        for (name in ["src/b.c", "src/a.c", "src/sub/d.c", "src/a*.h"]) {
+            let file = root.join(name)
+            ensureDir(file.parent)
+            File.writeTo(file, [])
+        }
+    }
+
+    @AfterEach
+    func tearDown(): Unit {
+        remove(root, recursive: true)
+    }
+
+    @TestCase
+    func absolutePatterns(): Unit {
+        @Expect(glob("${root}/src/*.c"), [root.join("src/a.c"), root.join("src/b.c")])
+        @Expect(glob("${root}/src/a.c"), [root.join("src/a.c")])
+        @Expect(glob("${root}/{src,src}/b.c"), [root.join("src/b.c")])
+        @Expect(glob("${root}/src/sub/../*.c").size, 2)
+        @Expect(glob("${root}/missing/*.c").isEmpty())
+        @Expect(glob("${root}/src/a\\*.h"), [root.join("src/a*.h")])
+        let empty = @AssertThrows(glob(""))
+        @Expect(empty is GlobException)
+    }
+
+    @TestCase
+    func skipsWhatCannotBeRead(): Unit {
+        SymbolicLink.create(root.join("src/dangling.c"), to: root.join("nowhere.c"))
+        SymbolicLink.create(root.join("src/loop.c"), to: root.join("src/loop.c"))
+        SymbolicLink.create(root.join("src/up"), to: root)
+        SymbolicLink.create(root.join("src/link.c"), to: root.join("src/a.c"))
+        SymbolicLink.create(root.join("linked"), to: root.join("src"))
+        @Expect(glob(root, "src/*.c"), [root.join("src/a.c"), root.join("src/b.c"), root.join("src/link.c")])
+        @Expect(glob(root, "**/d.c"), [root.join("src/sub/d.c")])
+        @Expect(glob("${root}/linked/sub/*.c"), [root.join("linked/sub/d.c")])
+        @Expect(glob(root.join("src/a.c"), "*").isEmpty())
+    }
+
+    @TestCase
+    func matchesAbsolutePathsOnlyWithAbsolutePatterns(): Unit {
+        @Expect(matchPattern("/a/**/*.c", "/a/b/x.c"))
+        @Expect(matchPattern("/a/*.c", Path("/a/x.c")))
+        @Expect(!matchPattern("a/*.c", "/a/x.c"))
+        @Expect(!matchPattern("/a/*.c", "a/x.c"))
+        @Expect(matchPattern("a/*.c", "./a/x.c"))
+    }
+
+    @TestCase
+    func emitsOneDirectivePerFile(): Unit {
+        let lines = ArrayList<String>()
+        let directives = Directives({line: String => lines.add(line)})
+        let files = emitRerunIfChanged(root, "src/*.c", directives: directives)
+        @Expect(files.size, 2)
+        @Expect(lines.toArray(), ["cjpm::rerun-if-changed=${root}/src/a.c", "cjpm::rerun-if-changed=${root}/src/b.c"])
+        @Expect(emitRerunIfChanged("${root}/src/sub/*.c", directives: directives), [root.join("src/sub/d.c")])
     }
 }
 

@@ -1,5 +1,6 @@
 package fs_glob
 
+import build_env.Directives
 import std.collection.*
 import std.fs.*
 import std.sort.*
@@ -20,8 +21,9 @@ public class GlobException <: Exception {
  * sorted by path.
  *
  * Supported syntax: `*` and `?` within one component, `**` as a whole component
- * for any number of directories, `[a-z]` / `[!a-z]`, and `{a,b}` alternatives.
- * Patterns always use `/`. Symbolic links to directories are not followed.
+ * for any number of directories, `[a-z]` / `[!a-z]` / `[^a-z]`, and `{a,b}` alternatives.
+ * A backslash makes the next character literal. Patterns always use `/`. Symbolic links to
+ * directories are not followed, and unreadable directories are skipped.
  */
 public func glob(root: Path, pattern: String): Array<Path> {
     globRelative(root, pattern) |> map {relative: String => root.join(relative)} |> collectArray
@@ -29,6 +31,84 @@ public func glob(root: Path, pattern: String): Array<Path> {
 
 public func glob(root: String, pattern: String): Array<Path> {
     glob(Path(root), pattern)
+}
+
+/**
+ * Returns the files that match an absolute pattern, or one relative to the working directory.
+ * Leading components without wildcards may contain `..` and symbolic links.
+ */
+public func glob(pattern: String): Array<Path> {
+    let found = ArrayList<String>()
+    for (alternative in expandBraces(pattern)) {
+        let (base, rest) = splitLiteralPrefix(alternative)
+        for (relative in globRelative(Path(if (base.isEmpty()) { "." } else { base }), rest)) {
+            found.add(if (base.isEmpty() || base.endsWith("/")) { base + relative } else { "${base}/${relative}" })
+        }
+    }
+    let sorted = found.toArray()
+    sort(sorted)
+    let result = ArrayList<Path>()
+    for (i in 0..sorted.size where i == 0 || sorted[i] != sorted[i - 1]) {
+        result.add(Path(sorted[i]))
+    }
+    result.toArray()
+}
+
+/** Like `globMatches`, but the pattern and the path may also both be absolute. */
+public func matchPattern(pattern: String, path: String): Bool {
+    let components = path.split("/", removeEmpty: true) |> filter {p: String => p != "."} |> collectArray
+    for (alternative in expandBraces(pattern)) {
+        let absolute = alternative.startsWith("/")
+        let parts = splitPattern(if (absolute) { alternative.trimStart("/") } else { alternative })
+        if (absolute == path.startsWith("/") && matchComponents(parts, 0, components, 0)) {
+            return true
+        }
+    }
+    false
+}
+
+public func matchPattern(pattern: String, path: Path): Bool {
+    matchPattern(pattern, path.toString())
+}
+
+/**
+ * Prints `rerun-if-changed` for every file that matches, and returns those files.
+ * cjpm does not notice files added later; also pass it the directory if those matter.
+ */
+public func emitRerunIfChanged(root: Path, pattern: String,
+    directives!: Directives = Directives.stdout): Array<Path> {
+    emitRerunIfChanged(glob(root, pattern), directives: directives)
+}
+
+public func emitRerunIfChanged(pattern: String, directives!: Directives = Directives.stdout): Array<Path> {
+    emitRerunIfChanged(glob(pattern), directives: directives)
+}
+
+public func emitRerunIfChanged(files: Array<Path>, directives!: Directives = Directives.stdout): Array<Path> {
+    for (file in files) {
+        directives.rerunIfChanged(file)
+    }
+    files
+}
+
+/** Splits off the leading components that contain no wildcard; the last one always stays in the pattern. */
+private func splitLiteralPrefix(pattern: String): (String, String) {
+    let parts = pattern.split("/", removeEmpty: true) |> filter {p: String => p != "."} |> collectArray
+    var count = 0
+    while (count + 1 < parts.size && !hasWildcard(parts[count])) {
+        count++
+    }
+    var base = String.join(parts[0..count], delimiter: "/")
+    if (pattern.startsWith("/")) {
+        base = "/" + base
+    } else if (base.endsWith(":")) {
+        base += "/"
+    }
+    (base, String.join(parts[count..], delimiter: "/"))
+}
+
+private func hasWildcard(part: String): Bool {
+    part.contains("*") || part.contains("?") || part.contains("[") || part.contains("\\")
 }
 
 /** Tells whether a `/`-separated relative path matches `pattern`. */
@@ -54,7 +134,13 @@ func globRelative(root: Path, pattern: String): Array<String> {
 }
 
 private func walk(dir: Path, prefix: Array<String>, patterns: Array<Array<String>>, found: ArrayList<String>): Unit {
-    for (entry in Directory.readFrom(dir)) {
+    // A directory that cannot be read, or that vanished during the walk, contributes nothing.
+    let entries = try {
+        Directory.readFrom(dir)
+    } catch (_: FSException) {
+        return
+    }
+    for (entry in entries) {
         let name = entry.name
         let components = Array<String>(prefix.size + 1, {i: Int64 => if (i < prefix.size) { prefix[i] } else { name }})
         if (entry.isDirectory() && !entry.isSymbolicLink()) {
@@ -109,20 +195,25 @@ private func splitPattern(pattern: String): Array<String> {
         if (part == "..") {
             throw GlobException("pattern `${pattern}` must not contain `..`")
         }
-        if (part.contains("**") && part != "**") {
-            throw GlobException("`**` must be a whole path component in `${pattern}`")
-        }
-        checkClasses(part, pattern)
+        checkComponent(part, pattern)
     }
     parts
 }
 
-private func checkClasses(part: String, pattern: String): Unit {
+/** Rejects unclosed classes, a trailing escape and `**` next to other characters. */
+private func checkComponent(part: String, pattern: String): Unit {
     let bytes = part.toArray()
     var i = 0
     while (i < bytes.size) {
-        if (bytes[i] == b'[') {
+        if (bytes[i] == b'\\') {
+            i++
+            if (i == bytes.size) {
+                throw GlobException("nothing follows the last `\\` of a path component in `${pattern}`")
+            }
+        } else if (bytes[i] == b'[') {
             i = classEnd(bytes, i) ?? throw GlobException("unclosed `[` in `${pattern}`")
+        } else if (bytes[i] == b'*' && i + 1 < bytes.size && bytes[i + 1] == b'*' && part != "**") {
+            throw GlobException("`**` must be a whole path component in `${pattern}`")
         }
         i++
     }
@@ -165,11 +256,18 @@ private func matchComponent(p: Array<Byte>, pStart: Int64, s: Array<Byte>, sStar
             pi++
         } else if (c == b'[') {
             let end = classEnd(p, pi) ?? p.size
-            if (!classMatches(p, pi + 1, end, s[si])) {
+            let (char, next) = charAt(s, si)
+            if (!classMatches(p, pi + 1, end, char)) {
                 return false
             }
-            si = nextChar(s, si)
+            si = next
             pi = end + 1
+        } else if (c == b'\\' && pi + 1 < p.size) {
+            if (s[si] != p[pi + 1]) {
+                return false
+            }
+            si++
+            pi += 2
         } else if (s[si] == c) {
             si++
             pi++
@@ -189,14 +287,30 @@ private func nextChar(s: Array<Byte>, at: Int64): Int64 {
     i
 }
 
+/** One character as its UTF-8 bytes, which order like code points, and the index after it. */
+private func charAt(s: Array<Byte>, at: Int64): (UInt64, Int64) {
+    let next = nextChar(s, at)
+    var value: UInt64 = 0
+    for (i in at..next) {
+        value = (value << 8) | UInt64(s[i])
+    }
+    (value, next)
+}
+
+private func isNegation(c: Byte): Bool {
+    c == b'!' || c == b'^'
+}
+
 private func classEnd(p: Array<Byte>, open: Int64): ?Int64 {
     var i = open + 1
-    if (i < p.size && p[i] == b'!') {
+    if (i < p.size && isNegation(p[i])) {
         i++
     }
-    i++ // A `]` in first position is a literal member.
+    let first = i
     while (i < p.size) {
-        if (p[i] == b']') {
+        if (p[i] == b'\\') {
+            i++
+        } else if (p[i] == b']' && i != first) { // A `]` in first position is a literal member.
             return i
         }
         i++
@@ -204,20 +318,23 @@ private func classEnd(p: Array<Byte>, open: Int64): ?Int64 {
     None
 }
 
-private func classMatches(p: Array<Byte>, start: Int64, end: Int64, c: Byte): Bool {
-    var i = start
-    let negated = p[i] == b'!'
-    if (negated) {
-        i++
-    }
+private func classMember(p: Array<Byte>, at: Int64, end: Int64): (UInt64, Int64) {
+    charAt(p, if (p[at] == b'\\' && at + 1 < end) { at + 1 } else { at })
+}
+
+private func classMatches(p: Array<Byte>, start: Int64, end: Int64, c: UInt64): Bool {
+    let negated = isNegation(p[start])
+    var i = if (negated) { start + 1 } else { start }
     var hit = false
     while (i < end) {
-        if (i + 2 < end && p[i + 1] == b'-') {
-            hit = hit || (p[i] <= c && c <= p[i + 2])
-            i += 3
+        let (low, next) = classMember(p, i, end)
+        i = next
+        if (i + 1 < end && p[i] == b'-') {
+            let (high, after) = classMember(p, i + 1, end)
+            hit = hit || (low <= c && c <= high)
+            i = after
         } else {
-            hit = hit || p[i] == c
-            i++
+            hit = hit || low == c
         }
     }
     hit != negated
@@ -228,9 +345,14 @@ private func expandBraces(pattern: String): Array<String> {
     var open = -1
     var depth = 0
     let commas = ArrayList<Int64>()
-    for (i in 0..bytes.size) {
+    var i = 0
+    while (i < bytes.size) {
         let c = bytes[i]
-        if (c == b'{') {
+        if (c == b'\\') {
+            i++
+        } else if (c == b'[') {
+            i = classEnd(bytes, i) ?? i
+        } else if (c == b'{') {
             if (depth == 0) {
                 open = i
             }
@@ -246,6 +368,7 @@ private func expandBraces(pattern: String): Array<String> {
                 return expandGroup(pattern, open, commas, i)
             }
         }
+        i++
     }
     if (depth != 0) {
         throw GlobException("unclosed `{` in `${pattern}`")

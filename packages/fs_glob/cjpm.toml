@@ -12,3 +12,4 @@
   package-configuration = {}
 
 [dependencies]
+  build_env = { path = "../build_env" }
