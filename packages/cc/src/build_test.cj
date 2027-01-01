@@ -315,4 +315,28 @@ class BuildTest {
         @Expect(object[18], 0xB7u8) // e_machine of AArch64
         @Expect(fixture.demo().compiler("clang").optLevel("z").getCompiler().args.contains("-Oz"), true)
     }
+
+    @TestCase
+    func passesAssemblerOptionsToAssembly(): Unit {
+        fixture.write("src/limit.S", ".if LIMIT != 3\n.error \"LIMIT is not set\"\n.endif\n.globl limit_value\n" +
+            "limit_value:\n ret\n")
+        let library = fixture.demo().file("src/limit.S").flag("-Wa,--defsym,LIMIT=3").compile("limit")
+        @Expect(exists(library))
+    }
+
+    @TestCase
+    func acceptsObjectPathsAsText(): Unit {
+        let object = fixture.root.join("extra.o")
+        let source = fixture.root.join("extra.c")
+        fixture.write("extra.c", "int extra(void) { return 1; }\n")
+        @Expect(runCommand("cc", ["-c", source.toString(), "-o", object.toString()]).success)
+        let library = fixture.demo().object(object.toString()).emitMetadata(false).compile("extra")
+        @Expect(members(library).contains("extra.o"))
+    }
+
+    @TestCase
+    func staticFlagMatchesStaticCrt(): Unit {
+        @Expect(fixture.demo().staticFlag(true).pic(false).getCompiler().args.contains("-static"))
+        @Expect(!fixture.demo().staticFlag(false).getCompiler().args.contains("-static"))
+    }
 }

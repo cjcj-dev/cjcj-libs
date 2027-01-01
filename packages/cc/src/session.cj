@@ -105,8 +105,9 @@ class CompileSession {
 
         let arguments = ArrayList<String>()
         for (argument in tool.args) {
-            // Language and warning options do not apply to the assembler.
-            if ((isAssembly || isPreprocessedAssembly) && (argument.startsWith("-std=") || argument.startsWith("-W"))) {
+            // Language and warning options do not apply to the assembler; `-Wa,` and `-Wp,` do.
+            let isWarning = argument.startsWith("-W") && !argument.startsWith("-Wa,") && !argument.startsWith("-Wp,")
+            if ((isAssembly || isPreprocessedAssembly) && (argument.startsWith("-std=") || isWarning)) {
                 continue
             }
             arguments.add(argument)

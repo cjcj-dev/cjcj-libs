@@ -43,7 +43,7 @@ public class Build {
     private var hostTriple: ?String = None
     private var compilerCommand: ?String = None
     private var archiverCommand: ?String = None
-    private var emitMetadata = true
+    private var printMetadata = true
 
     public init() {
         this(BuildEnv.current)
@@ -82,6 +82,10 @@ public class Build {
     public func object(path: Path): Build {
         extraObjects.add(path)
         this
+    }
+
+    public func object(path: String): Build {
+        object(Path(path))
     }
 
     public func include(dir: Path): Build {
@@ -191,6 +195,11 @@ public class Build {
         this
     }
 
+    /** Same as `staticCrt`. */
+    public func staticFlag(enabled: Bool): Build {
+        staticCrt(enabled)
+    }
+
     public func outDir(dir: Path): Build {
         outputDir = dir
         this
@@ -237,8 +246,13 @@ public class Build {
 
     /** Whether to print `cjpm::*` directives; on by default. */
     public func cjpmMetadata(enabled: Bool): Build {
-        emitMetadata = enabled
+        printMetadata = enabled
         this
+    }
+
+    /** Same as `cjpmMetadata`. */
+    public func emitMetadata(enabled: Bool): Build {
+        cjpmMetadata(enabled)
     }
 
     /** Same as `cjpmMetadata`, for scripts ported from cc-rs. */
@@ -287,7 +301,7 @@ public class Build {
         match (tryCompile(outputLibName)) {
             case Compiled(library) => library
             case Failed(e) =>
-                if (emitMetadata) {
+                if (printMetadata) {
                     directives.error(e.message)
                 }
                 throw e
@@ -320,7 +334,7 @@ public class Build {
         }
         let library = session.outDir.join("lib${name}.a")
         writeArchive(archiver, library, objects.toArray(), key, chain.target.isApple)
-        if (emitMetadata) {
+        if (printMetadata) {
             emitDirectives(name, chain, session.outDir, results)
         }
         library
@@ -411,7 +425,7 @@ public class Build {
     }
 
     private func warn(text: String): Unit {
-        if (emitMetadata) {
+        if (printMetadata) {
             directives.warning(text)
         }
     }
