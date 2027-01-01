@@ -4,21 +4,42 @@
     "packages/fs_glob",
     "packages/cc",
     "packages/cmake",
-    "packages/pkg_config"
+    "packages/pkg_config",
+    "packages/target_lexicon",
+    "packages/which",
+    "packages/shlex",
+    "packages/bindgen_lite",
+    "packages/autocfg",
+    "packages/vcpkg",
+    "packages/ninja"
   ]
   build-members = [
     "packages/build_env",
     "packages/fs_glob",
     "packages/cc",
     "packages/cmake",
-    "packages/pkg_config"
+    "packages/pkg_config",
+    "packages/target_lexicon",
+    "packages/which",
+    "packages/shlex",
+    "packages/bindgen_lite",
+    "packages/autocfg",
+    "packages/vcpkg",
+    "packages/ninja"
   ]
   test-members = [
     "packages/build_env",
     "packages/fs_glob",
     "packages/cc",
     "packages/cmake",
-    "packages/pkg_config"
+    "packages/pkg_config",
+    "packages/target_lexicon",
+    "packages/which",
+    "packages/shlex",
+    "packages/bindgen_lite",
+    "packages/autocfg",
+    "packages/vcpkg",
+    "packages/ninja"
   ]
   compile-option = ""
   override-compile-option = ""

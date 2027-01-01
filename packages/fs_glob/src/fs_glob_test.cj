@@ -38,7 +38,8 @@ class GlobMatchTest {
     @TestCase
     func rejectsMalformedPatterns(): Unit {
         for (pattern in ["", "/abs/*.c", "../*.c", "a**b", "[ab", "{a,b", "a}"]) {
-            @ExpectThrows[GlobException](globMatches(pattern, "x"))
+            let invalid = @AssertThrows(globMatches(pattern, "x"))
+            @Expect(invalid is GlobException)
         }
     }
 }
@@ -100,7 +101,8 @@ class FilesTest {
         File.writeTo(source, "changed".toArray())
         @Expect(copyIfChanged(source, to: copy), true)
         @Expect(read(copy), "changed")
-        @ExpectThrows[FSException](copyIfChanged(root.join("none"), to: copy))
+        let missing = @AssertThrows(copyIfChanged(root.join("none"), to: copy))
+        @Expect(missing is FSException)
     }
 
     @TestCase
@@ -114,6 +116,7 @@ class FilesTest {
     func ensuresDirectories(): Unit {
         @Expect(exists(ensureDir(root.join("x/y/z"))), true)
         ensureDir(root.join("x/y/z"))
-        @ExpectThrows[FSException](ensureDir(root.join("src/a.c")))
+        let notDir = @AssertThrows(ensureDir(root.join("src/a.c")))
+        @Expect(notDir is FSException)
     }
 }

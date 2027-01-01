@@ -114,9 +114,11 @@ class ConfigTest {
             e.message
         }
         @Expect(message.contains("greet.c"), true)
-        @ExpectThrows[CMakeException](Config(Path("absent"), BuildEnv(variables)).build())
+        let missingDir = @AssertThrows(Config(Path("absent"), BuildEnv(variables)).build())
+        @Expect(missingDir is CMakeException)
         variables["CMAKE"] = "no-such-cmake"
-        @ExpectThrows[CMakeException](config().build())
+        let missingTool = @AssertThrows(config().build())
+        @Expect(missingTool is CMakeException)
     }
 
     @TestCase
@@ -179,7 +181,8 @@ class ConfigTest {
         @Expect(ohos.contains("-DOHOS_ARCH=arm64-v8a"), true)
 
         variables.remove("ANDROID_NDK_HOME")
-        @ExpectThrows[CMakeException](configure(config(), "aarch64-linux-android31"))
+        let missingSdk = @AssertThrows(configure(config(), "aarch64-linux-android31"))
+        @Expect(missingSdk is CMakeException)
     }
 
     @TestCase

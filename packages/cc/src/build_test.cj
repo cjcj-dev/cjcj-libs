@@ -206,7 +206,8 @@ class BuildTest {
         @Expect(message.contains("bad.c:1"), true)
         @Expect(fixture.lines.size, 0)
         @Expect(exists(fixture.out.join("libbad.a")), false)
-        @ExpectThrows[CcException](fixture.build().file("src/bad.c").compile("bad"))
+        let compileError = @AssertThrows(fixture.build().file("src/bad.c").compile("bad"))
+        @Expect(compileError is CcException)
         @Expect(fixture.lines[0].startsWith("cjpm::error=compiling"), true)
     }
 

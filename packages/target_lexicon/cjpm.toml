@@ -1,0 +1,9 @@
+[package]
+  cjc-version = "1.1.0"
+  name = "target_lexicon"
+  description = "Parse LLVM and Cangjie target triples for build scripts"
+  version = "0.1.0"
+  src-dir = "src"
+  output-type = "static"
+
+[dependencies]

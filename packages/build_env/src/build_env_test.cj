@@ -71,16 +71,22 @@ class BuildEnvTest {
     @TestCase
     func rejectsMissingAndMalformedValues(): Unit {
         let empty = envOf([])
-        @ExpectThrows[BuildEnvException](empty.outDir())
-        @ExpectThrows[BuildEnvException](empty.numJobs())
+        let missingDir = @AssertThrows(empty.outDir())
+        @Expect(missingDir is BuildEnvException)
+        let missingJobs = @AssertThrows(empty.numJobs())
+        @Expect(missingJobs is BuildEnvException)
         @Expect(empty.arPath(), None<Path>)
         @Expect(empty.manifestLinks(), None<String>)
         for (value in ["0", "-2", "many", ""]) {
-            @ExpectThrows[BuildEnvException](envOf([("NUM_JOBS", value)]).numJobs())
+            let jobs = @AssertThrows(envOf([("NUM_JOBS", value)]).numJobs())
+            @Expect(jobs is BuildEnvException)
         }
-        @ExpectThrows[BuildEnvException](envOf([("OPT_LEVEL", "4")]).optLevel())
-        @ExpectThrows[BuildEnvException](envOf([("DEBUG", "1")]).isDebug())
-        @ExpectThrows[BuildEnvException](envOf([("CJPM_CFG_TARGET_POINTER_WIDTH", "16")]).targetPointerWidth())
+        let level = @AssertThrows(envOf([("OPT_LEVEL", "4")]).optLevel())
+        @Expect(level is BuildEnvException)
+        let debug = @AssertThrows(envOf([("DEBUG", "1")]).isDebug())
+        @Expect(debug is BuildEnvException)
+        let width = @AssertThrows(envOf([("CJPM_CFG_TARGET_POINTER_WIDTH", "16")]).targetPointerWidth())
+        @Expect(width is BuildEnvException)
     }
 }
 
@@ -146,10 +152,11 @@ class DirectivesTest {
     @TestCase
     func rejectsValuesThatWouldBreakTheProtocol(): Unit {
         lines.clear()
-        @ExpectThrows[IllegalArgumentException](out.linkArg("-a\ncjpm::error=x"))
-        @ExpectThrows[IllegalArgumentException](out.linkLib(""))
-        @ExpectThrows[IllegalArgumentException](out.metadata("a=b", "c"))
-        @ExpectThrows[IllegalArgumentException](out.cjcEnv("", "c"))
+        let _ = @ExpectThrows[IllegalArgumentException](out.linkArg("-a\ncjpm::error=x"))
+        let _ = @ExpectThrows[IllegalArgumentException](out.linkLib(""))
+        let _ = @ExpectThrows[IllegalArgumentException](out.metadata("a=b", "c"))
+        let _ = @ExpectThrows[IllegalArgumentException](out.cjcEnv("", "c"))
+        let _ = @ExpectThrows[IllegalArgumentException](out.cjCfg("foo\nbar"))
         @Expect(lines.size, 0)
     }
 }

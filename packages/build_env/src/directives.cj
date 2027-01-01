@@ -99,6 +99,12 @@ public class Directives {
         emit("cjc-arg", flag)
     }
 
+    /** Short spelling for consumers that expect cj-cfg instead of cjpm's cjc-cfg. */
+    public func cjCfg(key: String): Unit {
+        checkKey("cj-cfg", key)
+        emit("cj-cfg", key)
+    }
+
     public func cjcCfg(key: String, value!: ?String = None): Unit {
         checkKey("cjc-cfg", key)
         match (value) {

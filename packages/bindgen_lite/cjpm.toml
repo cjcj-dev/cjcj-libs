@@ -1,0 +1,9 @@
+[package]
+  cjc-version = "1.1.0"
+  name = "bindgen_lite"
+  description = "Generate Cangjie FFI declarations from simple C headers"
+  version = "0.1.0"
+  src-dir = "src"
+  output-type = "static"
+
+[dependencies]

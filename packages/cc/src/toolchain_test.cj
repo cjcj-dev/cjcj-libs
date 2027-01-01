@@ -48,7 +48,8 @@ class ToolchainTest {
         @Expect(chain(LINUX, []).findCompiler(false, None).path, clang)
         let cc = tool("bin/cc")
         @Expect(chain(LINUX, []).findCompiler(false, None).path, cc)
-        @ExpectThrows[CcException](chain(LINUX, []).findCompiler(true, None))
+        let noCpp = @AssertThrows(chain(LINUX, []).findCompiler(true, None))
+        @Expect(noCpp is CcException)
         let ar = tool("bin/ar")
         @Expect(chain(LINUX, []).findArchiver(None, cc), ar)
     }
@@ -67,7 +68,8 @@ class ToolchainTest {
         let custom = tool("bin/my-gcc")
         @Expect(chain("riscv64-unknown-linux-gnu", [("CROSS_COMPILE", "my-")]).findCompiler(false, None).path, custom)
         // A host compiler must not be used silently for another target.
-        @ExpectThrows[CcException](chain("x86_64-w64-mingw32", []).findCompiler(false, None))
+        let noCross = @AssertThrows(chain("x86_64-w64-mingw32", []).findCompiler(false, None))
+        @Expect(noCross is CcException)
     }
 
     @TestCase
@@ -81,7 +83,8 @@ class ToolchainTest {
         let spaced = tool("bin/my tools/cc")
         @Expect(chain(LINUX, [("HOST_CC", spaced.toString())]).findCompiler(false, None).path, spaced)
         @Expect(chain(LINUX, [("CC", "clang")]).findCompiler(false, Some("ccache")).path, ccache)
-        @ExpectThrows[CcException](chain(LINUX, [("CC", "missing-cc")]).findCompiler(false, None))
+        let missing = @AssertThrows(chain(LINUX, [("CC", "missing-cc")]).findCompiler(false, None))
+        @Expect(missing is CcException)
         let ar = tool("sdk/llvm-ar")
         @Expect(chain(LINUX, [("CJPM_AR", ar.toString())]).findArchiver(None, clang), ar)
     }

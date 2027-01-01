@@ -1,14 +1,21 @@
 # cjcj-libs
 
-供 cjpm 构建脚本 `build.cj` 使用的仓颉库（Cangjie libraries for cjpm build scripts）。全部用仓颉编写，只依赖标准库。
+这 12 个仓颉包供 cjpm 构建脚本 `build.cj` 使用。按需引入即可，无需安装第三方仓颉库。编译、查询和构建命令使用主机上已安装的工具。
 
-| 包 | 用途 | 对应的 Rust crate |
+| 包 | 常用入口与用途 | Rust 生态参考 |
 | --- | --- | --- |
-| [`build_env`](packages/build_env) | 读取 cjpm 传入的环境变量，输出 `cjpm::*` 指令 | — |
-| [`cc`](packages/cc) | 把 C、C++、汇编源码编译成静态库 | `cc` |
-| [`cmake`](packages/cmake) | 配置、构建并安装 CMake 工程 | `cmake` |
-| [`pkg_config`](packages/pkg_config) | 通过 pkg-config 查找系统库 | `pkg-config` |
-| [`fs_glob`](packages/fs_glob) | 按通配符查找文件，原子写入，按需复制 | — |
+| [`build_env`](packages/build_env) | `outDir()`、`linkLib()` 等：读取环境变量，输出构建指令 | Cargo 构建脚本协议 |
+| [`target_lexicon`](packages/target_lexicon) | `Triple.parse()`：解析目标三元组，推导文件名和 SDK 目录 | `target-lexicon` |
+| [`which`](packages/which) | `which()`、`whichAll()`：在主机上查找可执行文件 | `which` |
+| [`shlex`](packages/shlex) | `split()`、`tryJoin()`：拆分参数和处理引号 | `shlex` |
+| [`autocfg`](packages/autocfg) | `AutoCfg().probe()`：探测仓颉或 C 编译器的能力 | `autocfg` |
+| [`cc`](packages/cc) | `Build().compile()`：把 C、C++、汇编源码编译成静态库 | `cc` |
+| [`cmake`](packages/cmake) | `Config().build()`：配置、构建并安装 CMake 工程 | `cmake` |
+| [`ninja`](packages/ninja) | `Runner().run()`：调用 Ninja、Make 或 NMake | `std::process::Command` |
+| [`pkg_config`](packages/pkg_config) | `Config().probe()`：通过 pkg-config 查找系统库 | `pkg-config` |
+| [`vcpkg`](packages/vcpkg) | `Config().findLibrary()`：查找 vcpkg 已安装的目标库 | `vcpkg` |
+| [`bindgen_lite`](packages/bindgen_lite) | `generateFile()`：把简单的 C 头文件转换成仓颉声明 | `bindgen` 的功能子集 |
+| [`fs_glob`](packages/fs_glob) | `glob()`、`stageFiles()`：匹配、复制文件，按需写入 | `glob` |
 
 ## 引入依赖
 
@@ -27,7 +34,76 @@
   build_env = { git = "https://github.com/cjcj-dev/cjcj-libs.git", branch = "main" }
 ```
 
-`build.cj` 放在 `cjpm.toml` 旁边，是一个带 `main` 的普通程序。抛出未捕获的异常或返回非零值，都会让构建失败。
+`build.cj` 放在 `cjpm.toml` 旁边，是一个带 `main` 的普通程序。抛出未捕获的异常或返回非零值，都会让构建失败。下列示例相互独立，使用前请把示例中直接导入的工作区包按上面的写法加入 `[build-dependencies]`。
+
+## target_lexicon：识别目标平台
+
+```cangjie
+import build_env.{target, cjcEnv}
+import target_lexicon.Triple
+
+main(): Int64 {
+    let platform = Triple.parse(target()).getOrThrow()
+    cjcEnv("SDK_SUBDIR", platform.cangjieTargetDir())
+    cjcEnv("PLUGIN_NAME", platform.dylibPrefix() + "demo" + platform.dylibSuffix())
+    0
+}
+```
+
+`Triple.parse` 遇到未知或不完整的三元组时返回 `None`。`toString()` 保留原始拼写；判断平台时用 `arch`、`os`、`environment` 或 `isWindows()` 等。Android 和 OpenHarmony 的 `os` 都是 Linux，通过 `environment` 区分。
+
+## which：查找主机工具
+
+```cangjie
+import which.which
+import build_env.cjcEnv
+
+main(): Int64 {
+    let compiler = which("clang") ?? which("cc").getOrThrow()
+    cjcEnv("DEMO_CC", compiler)
+    0
+}
+```
+
+`which` 返回首个匹配项的绝对路径，`whichAll` 按搜索顺序返回所有匹配项。交叉编译时仍按主机规则搜索。可以传入 `path:` 覆盖 `PATH`，在 Windows 上还可用 `pathExt:` 覆盖 `PATHEXT`。
+
+## shlex：解析参数
+
+```cangjie
+import build_env.*
+import shlex.{split, tryJoin}
+
+main(): Int64 {
+    let flags = BuildEnv.current.get("DEMO_FLAGS") ?? "-I'include dir' -O2"
+    let args = split(flags).getOrThrow()
+    cjcEnv("DEMO_FLAGS", tryJoin(args).getOrThrow())
+    rerunIfEnvChanged("DEMO_FLAGS")
+    0
+}
+```
+
+`split` 遵循 POSIX 引号和转义规则，不展开变量或通配符。引号不配对时返回 `None`。调用进程时直接传参数数组；只有需要命令字符串时才用 `tryJoin`。`quoteWindows` 处理单个 Windows 参数，不处理 cmd.exe 或 PowerShell 语法。
+
+## autocfg：探测编译器能力
+
+```cangjie
+import autocfg.*
+import build_env.cjcEnv
+
+main(): Int64 {
+    let cj = AutoCfg()
+    cjcEnv("DEMO_COMPILER", cj.version())
+    cj.probeFlag("-O2", cfg: "has_o2")
+    cj.probe("package probe\npublic func f(): ?Int64 { Some(1) }", cfg: "has_option")
+    let c = AutoCfg(compiler: Compiler.Cc)
+    c.probe("_Static_assert(sizeof(int) >= 4, \"int\");", flags: ["-std=c11"], cfg: "has_int32")
+    0
+}
+```
+
+`version()` 返回编译器 `--version` 的首行。仓颉编译器依次取 `CJPM_CJC`、`CJC`、`cjc`；C 编译器和参数沿用 `cc` 包的工具链选择规则。`probe` 接受完整源码，`probeFlag` 自带最小示例。每次在 `OUT_DIR` 下单独编译并清理，不运行目标程序。
+
+两种探测都返回 `Bool`。只有探测成功且指定了 `cfg:` 时才输出指令，如 `cjpm::cjc-cfg=has_o2`。当前 cjpm 契约使用 `cjc-cfg`；需要 `cjpm::cj-cfg` 拼写的脚本可用 `AutoCfg(shortCfg: true)`。探测选项不会自动应用到正式构建。
 
 ## cc：编译 C/C++
 
@@ -109,6 +185,21 @@ main(): Int64 {
 - `.buildTarget(name)` 构建指定目标而不是 `install`；`.noBuildTarget(true)` 只构建默认目标，不安装。
 - 链接指令要由脚本自己输出，因为库不知道工程会安装哪些文件。如果清单中声明了 `links`，还会导出 `root` metadata。
 
+## ninja：执行现有构建文件
+
+```cangjie
+import ninja.*
+
+main(): Int64 {
+    Runner().dir("native").target("demo").env("MODE", "release").run()
+    0
+}
+```
+
+上例在 `CJPM_MANIFEST_DIR/native` 下执行 `ninja -j<NUM_JOBS> demo`。使用 `Runner(tool: Tool.Make)` 或 `Runner(tool: Tool.NMake)` 可切换工具。默认读 `NINJA`、`MAKE` 或 `NMAKE`，也可用 `.program(path)` 指定可执行文件。
+
+`NUM_JOBS` 缺失时默认单任务，`.jobs(n)` 可以覆盖；NMake 不传 `-j`。可多次调用 `.arg()` 和 `.target()`，每次传一个参数或目标。子进程继承当前环境，`.env()` 只覆盖子进程变量。`run()` 返回 `CommandOutput`，退出码非零时抛出带命令和输出的 `BuildException`。
+
 ## pkg_config：查找系统库
 
 ```cangjie
@@ -136,7 +227,39 @@ main(): Int64 {
 - 交叉编译时要为目标设置 `PKG_CONFIG_SYSROOT_DIR` 或 `PKG_CONFIG`，否则抛出异常，避免误用主机上的库。
 - `e.reason` 说明失败原因：`Disabled`、`CrossCompilation`、`NotInstalled` 或 `NotFound`。
 
-`cmake` 和 `pkg_config` 都导出 `Config`。同时使用时请改名：`import cmake.Config as CMakeConfig`。
+## vcpkg：查找已安装的库
+
+```cangjie
+import vcpkg.Config
+import build_env.cjcEnv
+
+main(): Int64 {
+    let z = Config().findLibrary("z")
+    cjcEnv("ZLIB_INCLUDE", z.includeDir.toString())
+    0
+}
+```
+
+传入链接名而不是端口名。例如 Linux 上的 `libz.a` 对应 `z`。查找范围为 `VCPKG_ROOT/installed/<triplet>/lib`，`.debug(true)` 改查 `debug/lib`。找到文件才输出 `link-search` 和 `link-lib`。返回值包含 `triplet`、`includeDir`、`linkFile`，不安装端口或解析传递依赖。
+
+可以用 `.triplet("x64-windows-static")` 显式指定目录，其次读取 `VCPKG_TARGET_TRIPLET`。否则根据 `CJPM_TARGET`（未设置时取 `TARGET`）推导，例如 `x86_64-unknown-linux-gnu` 对应 `x64-linux`，`aarch64-apple-darwin` 对应 `arm64-osx`，`x86_64-w64-mingw32` 对应 `x64-mingw-dynamic`。找不到目标库时抛出 `VcpkgException`，不回退到主机目录。
+
+`cmake`、`pkg_config` 和 `vcpkg` 都导出 `Config`。同时使用时请改名，例如 `import cmake.Config as CMakeConfig`。
+
+## bindgen_lite：生成仓颉声明
+
+```cangjie
+import bindgen_lite.generateFile
+import build_env.cjcEnv
+
+main(): Int64 {
+    let api = generateFile("native/include/demo.h", packageName: "demo.ffi", fileName: "api.cj")
+    cjcEnv("DEMO_BINDINGS", api.toString())
+    0
+}
+```
+
+相对路径以 `CJPM_MANIFEST_DIR` 为基准。示例写入 `OUT_DIR/api.cj`，并输出 `rerun-if-changed`。只需源码字符串时用 `generate(headerText)`。支持简单宏、枚举、类型别名和函数原型，不展开 `#include` 或条件编译，也不推导结构体布局。仍需把生成的声明纳入编译并链接 C 实现。
 
 ## build_env：环境变量与指令
 
@@ -204,7 +327,7 @@ main(): Int64 {
 
 ## 在测试中使用
 
-`Build`、两个 `Config` 都接受自定义的 `BuildEnv` 和 `Directives`，不必修改进程的环境变量：
+`cc.Build`、三个 `Config` 和 `AutoCfg` 都接受自定义的 `BuildEnv` 和 `Directives`，不必修改进程的环境变量。以 `cc` 为例：
 
 ```cangjie
 let lines = ArrayList<String>()
@@ -219,7 +342,7 @@ cjpm build
 cjpm test
 ```
 
-测试需要 `cc`、`ar`、`nm`、`cmake` 和 `pkg-config`；安装了 `clang`、`ninja` 或 MinGW-w64 时会运行相应的用例。
+完整测试以 x86_64 Linux 为主机，需要 `cjc`、`cc`、`ar`、`nm`、`cmake`、`make` 和 `pkg-config`；安装了 `clang`、`ninja` 或 MinGW-w64 时会运行相应的用例。vcpkg 目录由测试创建，无需联网安装端口。
 
 ## 许可证
 
