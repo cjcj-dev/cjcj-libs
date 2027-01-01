@@ -201,4 +201,38 @@ class ConfigTest {
         @Expect(wasi.contains("-DCMAKE_SYSTEM_NAME=WASI"), true)
         @Expect(wasi.contains("-DCMAKE_C_FLAGS=--target=wasm32-unknown-wasi"), true)
     }
+
+    @TestCase
+    func undefineRemovesEarlierAndDefaultValues(): Unit {
+        let arguments = configure(config().define("A", "1").undefine("A").undefine("CMAKE_BUILD_TYPE").undefine("B")
+            .define("B", "2"), LINUX)
+        @Expect(arguments.contains("-UA"))
+        @Expect(!arguments.contains("-DA=1"))
+        @Expect(!(arguments |> any {text: String => text.startsWith("-DCMAKE_BUILD_TYPE=")}))
+        @Expect(arguments.contains("-DB=2"))
+        @Expect(!arguments.contains("-UB"))
+    }
+
+    @TestCase
+    func assemblerFlagsAndSysroot(): Unit {
+        variables["CMAKE_SYSROOT_x86_64_unknown_linux_gnu"] = "/sysroot"
+        let arguments = configure(config().asmflag("-DFAST=1"), LINUX)
+        @Expect(arguments |> any {text: String => text.startsWith("-DCMAKE_ASM_FLAGS=") && text.endsWith("-DFAST=1")})
+        @Expect(!(arguments |> any {text: String => text.startsWith("-DCMAKE_ASM_COMPILER")}))
+        @Expect(arguments.contains("-DCMAKE_SYSROOT=/sysroot"))
+        variables["CMAKE_SYSROOT"] = "/ignored"
+        let chosen = configure(config().define("CMAKE_SYSROOT", "/chosen"), LINUX)
+        @Expect(chosen.contains("-DCMAKE_SYSROOT=/chosen"))
+        @Expect(!chosen.contains("-DCMAKE_SYSROOT=/sysroot"))
+    }
+
+    @TestCase
+    func configuresOnceWhenAsked(): Unit {
+        let library = config().alwaysConfigure(false).build().join("lib/libgreet.a")
+        @Expect(symbols(library).contains("greet"))
+        config().alwaysConfigure(false).define("GREET_LOUD", "ON").build()
+        @Expect(!symbols(library).contains("greet_loud"))
+        config().define("GREET_LOUD", "ON").build()
+        @Expect(symbols(library).contains("greet_loud"))
+    }
 }

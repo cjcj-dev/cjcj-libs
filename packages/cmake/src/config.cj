@@ -37,6 +37,9 @@ public class Config {
     private let defines = ArrayList<(String, String)>()
     private let cflags = ArrayList<String>()
     private let cxxflags = ArrayList<String>()
+    private let asmflags = ArrayList<String>()
+    private let undefined = ArrayList<String>()
+    private var reconfigure = true
     private let configureArgs = ArrayList<String>()
     private let buildArgs = ArrayList<String>()
     private let childEnv = HashMap<String, String>()
@@ -67,6 +70,7 @@ public class Config {
 
     /** Passes `-Dname=value`. Overrides any value this class would choose itself. */
     public func define(name: String, value: String): Config {
+        undefined.removeIf {other: String => other == name}
         defines.add((name, value))
         this
     }
@@ -106,6 +110,31 @@ public class Config {
 
     public func cxxflag(flag: String): Config {
         cxxflags.add(flag)
+        this
+    }
+
+    /** Flag for assembly files; the project must enable the `ASM` language. */
+    public func asmflag(flag: String): Config {
+        asmflags.add(flag)
+        this
+    }
+
+    /**
+     * Passes `-Uname`, which removes the variable from the cache of an earlier run, and drops
+     * the value given before or chosen by this class.
+     */
+    public func undefine(name: String): Config {
+        defines.removeIf {entry: (String, String) => entry[0] == name}
+        undefined.add(name)
+        this
+    }
+
+    /**
+     * Whether to run the configure step even if the build tree is configured already; on by
+     * default. When off, changed settings have no effect until the build tree is removed.
+     */
+    public func alwaysConfigure(enabled: Bool): Config {
+        reconfigure = enabled
         this
     }
 
@@ -172,7 +201,9 @@ public class Config {
         let chosenGenerator = selectGenerator(chain)
 
         dropStaleCache(buildDir, project, chosenGenerator)
-        run(program, configureCommand(chain, project, prefix, buildDir, chosenGenerator))
+        if (reconfigure || !exists(buildDir.join("CMakeCache.txt"))) {
+            run(program, configureCommand(chain, project, prefix, buildDir, chosenGenerator))
+        }
         run(program, buildCommand(buildDir))
 
         // Only metadata is printed. A rerun directive here would turn off cjpm's
@@ -204,7 +235,10 @@ public class Config {
         if (verbose) {
             settings.fallback("CMAKE_VERBOSE_MAKEFILE", "ON")
         }
-        arguments.add(all: settings.arguments())
+        for (name in undefined) {
+            arguments.add("-U${name}")
+        }
+        arguments.add(all: settings.arguments(except: undefined))
         arguments.add(all: configureArgs)
         arguments.toArray()
     }
@@ -246,6 +280,9 @@ public class Config {
             return true
         }
         let target = chain.target
+        if (let Some(sysroot) <- chain.targetedVariable("CMAKE_SYSROOT")) {
+            settings.fallback("CMAKE_SYSROOT", sysroot)
+        }
         match (target.os) {
             case "android" =>
                 let ndk = chain.androidNdk() ?? throw CMakeException(
@@ -270,6 +307,9 @@ public class Config {
                 }
                 settings.fallback("CMAKE_SYSTEM_NAME", "WASI")
                 settings.fallback("CMAKE_SYSTEM_PROCESSOR", "wasm32")
+                if (let Some(sysroot) <- chain.wasiSysroot()) {
+                    settings.fallback("CMAKE_SYSROOT", sysroot.toString())
+                }
                 // Test executables cannot be linked without a complete WASI sysroot.
                 settings.fallback("CMAKE_TRY_COMPILE_TARGET_TYPE", "STATIC_LIBRARY")
                 false
@@ -298,16 +338,19 @@ public class Config {
     }
 
     private func compilerSettings(chain: Toolchain, prefix: Path, settings: CacheEntries, toolchainFile: Bool): Unit {
-        for ((language, cpp, extra) in [("C", false, cflags), ("CXX", true, cxxflags)]) {
+        for ((language, cpp, extra) in [("C", false, cflags), ("CXX", true, cxxflags), ("ASM", false, asmflags)]) {
             let flags = ArrayList<String>()
             if (!toolchainFile) {
                 let build = Build(context).cpp(cpp).cjpmMetadata(false).target(chain.target.triple)
                     .host(chain.host.triple).outDir(prefix.join("build")).optLevel("0").debug(false)
                 try {
                     let tool = build.getCompiler()
-                    settings.fallback("CMAKE_${language}_COMPILER", tool.path.toString())
-                    if (let Some(wrapper) <- tool.wrapper) {
-                        settings.fallback("CMAKE_${language}_COMPILER_LAUNCHER", wrapper.toString())
+                    // CMake assembles with the C compiler unless the project chooses otherwise.
+                    if (language != "ASM") {
+                        settings.fallback("CMAKE_${language}_COMPILER", tool.path.toString())
+                        if (let Some(wrapper) <- tool.wrapper) {
+                            settings.fallback("CMAKE_${language}_COMPILER_LAUNCHER", wrapper.toString())
+                        }
                     }
                     flags.add(all: tool.targetArgs)
                 } catch (e: CcException) {
@@ -406,8 +449,8 @@ class CacheEntries {
         }
     }
 
-    func arguments(): Array<String> {
-        entries |> map {entry: (String, String) => "-D${entry[0]}=${entry[1]}"} |> collectArray
+    func arguments(except!: ArrayList<String>): Array<String> {
+        entries |> filter {entry: (String, String) => !except.contains(entry[0])} |> map {entry: (String, String) => "-D${entry[0]}=${entry[1]}"} |> collectArray
     }
 }
 
