@@ -1,6 +1,7 @@
 package vcpkg
 
 import build_env.*
+import std.collection.ArrayList
 import std.fs.*
 import target_lexicon.*
 
@@ -18,11 +19,17 @@ public struct Library {
     public let triplet: String
     public let includeDir: Path
     public let linkFile: Path
+    /** DLL directory of the tree; it exists only for Windows triplets with shared libraries. */
+    public let binDir: Path
+    /** `None` for a `.lib` that may be either a static archive or an import library. */
+    public let kind: ?LinkKind
 
-    init(triplet: String, includeDir: Path, linkFile: Path) {
+    init(triplet: String, includeDir: Path, linkFile: Path, binDir: Path, kind: ?LinkKind) {
         this.triplet = triplet
         this.includeDir = includeDir
         this.linkFile = linkFile
+        this.binDir = binDir
+        this.kind = kind
     }
 }
 
@@ -32,6 +39,10 @@ public class Config {
     private let directives: Directives
     private var selected: ?String = None
     private var useDebug = false
+    private var shared: ?Bool = None
+    private var installed: ?Path = None
+    private var printLink = true
+    private var printEnv = false
 
     public init() {
         this(BuildEnv.current)
@@ -52,42 +63,178 @@ public class Config {
         this
     }
 
+    /** Prefer shared (`true`) or static (`false`) libraries; overrides `VCPKG_DYNAMIC`. */
+    public func dynamic(enabled: Bool): Config {
+        shared = enabled
+        this
+    }
+
+    /** Tree that holds the triplets, such as `vcpkg_installed` of a manifest-mode project. */
+    public func installedDir(dir: Path): Config {
+        installed = dir
+        this
+    }
+
+    public func installedDir(dir: String): Config {
+        installedDir(Path(dir))
+    }
+
+    /** Whether to print link directives; on by default. */
+    public func cjpmMetadata(enabled: Bool): Config {
+        printLink = enabled
+        this
+    }
+
+    /** Same as `cjpmMetadata`. */
+    public func emitMetadata(enabled: Bool): Config {
+        cjpmMetadata(enabled)
+    }
+
+    /**
+     * Whether to print `rerun-if-env-changed` for the vcpkg variables. Off by default, because
+     * any rerun directive turns off cjpm's package-wide change detection.
+     */
+    public func envMetadata(enabled: Bool): Config {
+        printEnv = enabled
+        this
+    }
+
     public func findLibrary(name: String): Library {
         checkComponent(name)
+        if (printEnv) {
+            for (variable in ["VCPKG_ROOT", "VCPKG_TARGET_TRIPLET", "VCPKG_DEFAULT_TRIPLET", "VCPKG_DYNAMIC"]) {
+                directives.rerunIfEnvChanged(variable)
+            }
+        }
+        let tree = installedTree()
+        let preference: ?Bool = match (shared) {
+            case Some(_) => shared
+            case None => dynamicFromEnv()
+        }
+        let searched = ArrayList<String>()
+        for (triplet in triplets(preference)) {
+            checkComponent(triplet)
+            let prefix = tree.join(triplet)
+            let (dir, binDir) = if (useDebug) {
+                (prefix.join("debug/lib"), prefix.join("debug/bin"))
+            } else {
+                (prefix.join("lib"), prefix.join("bin"))
+            }
+            for ((file, kind) in candidates(triplet, name, preference ?? true)) {
+                let path = dir.join(file)
+                if (exists(path) && FileInfo(canonicalize(path)).isRegular()) {
+                    if (printLink) {
+                        directives.linkSearch(dir, kind: SearchKind.Native)
+                        directives.linkLib(name, kind: kind)
+                    }
+                    return Library(triplet, prefix.join("include"), path, binDir, kind)
+                }
+            }
+            searched.add("`${dir}`")
+        }
+        throw VcpkgException("library `${name}` not found in ${String.join(searched.toArray(), delimiter: ", ")}")
+    }
+
+    private func installedTree(): Path {
+        if (let Some(dir) <- installed) {
+            return match (env.get("CJPM_MANIFEST_DIR")) {
+                case Some(base) where !dir.isAbsolute() => Path(base).join(dir)
+                case _ => dir
+            }
+        }
         let root = env.require("VCPKG_ROOT")
         if (root.isEmpty()) {
             throw VcpkgException("VCPKG_ROOT must not be empty")
         }
-        let triple = selected ?? env.get("VCPKG_TARGET_TRIPLET") ??
-            defaultTriplet(env.get("CJPM_TARGET") ?? env.target())
-        checkComponent(triple)
-        let prefix = Path(root).join("installed").join(triple)
-        let dir = prefix.join(if (useDebug) { "debug/lib" } else { "lib" })
-        for ((file, kind) in candidates(triple, name)) {
-            let path = dir.join(file)
-            if (exists(path) && FileInfo(canonicalize(path)).isRegular()) {
-                directives.linkSearch(dir, kind: SearchKind.Native)
-                directives.linkLib(name, kind: kind)
-                return Library(triple, prefix.join("include"), path)
-            }
+        Path(root).join("installed")
+    }
+
+    private func dynamicFromEnv(): ?Bool {
+        match (env.get("VCPKG_DYNAMIC")?.toAsciiLower()) {
+            case Some("1") | Some("true") | Some("on") | Some("yes") => true
+            case Some("0") | Some("false") | Some("off") | Some("no") => false
+            case Some("") | None => None
+            case Some(other) => throw VcpkgException("`VCPKG_DYNAMIC` must be a boolean, got `${other}`")
         }
-        throw VcpkgException("library `${name}` not found in `${dir}`")
+    }
+
+    /** Triplets to search: exactly one when it was chosen explicitly, otherwise the target's variants. */
+    private func triplets(preference: ?Bool): Array<String> {
+        if (let Some(name) <- selected) {
+            return [name]
+        }
+        if (let Some(name) <- nonEmpty("VCPKG_TARGET_TRIPLET")) {
+            return [name]
+        }
+        let target = env.effectiveTarget()
+        let fallback = nonEmpty("VCPKG_DEFAULT_TRIPLET")
+        let isNative = match (env.get("HOST")) {
+            case Some(host) => TargetInfo(host).isEquivalent(TargetInfo(target))
+            case None => true
+        }
+        if (let Some(name) <- fallback && isNative) {
+            return [name]
+        }
+        let base = baseTriplet(target)
+        // While cross compiling the default triplet counts only if it describes the target.
+        if (let Some(name) <- fallback && (name == base || name.startsWith(base + "-"))) {
+            return [name]
+        }
+        tripletVariants(base, preference)
+    }
+
+    private func nonEmpty(name: String): ?String {
+        match (env.get(name)) {
+            case Some(v) where !v.isEmpty() => v
+            case _ => None
+        }
     }
 }
 
-private func candidates(triplet: String, name: String): Array<(String, ?LinkKind)> {
-    if (triplet.contains("-windows")) {
-        // A .lib can be either a static archive or an import library.
-        return [("${name}.lib", None)]
+/** Triplets shipped with vcpkg for `base`, in the order in which they are preferred. */
+private func tripletVariants(base: String, preference: ?Bool): Array<String> {
+    if (base.endsWith("-mingw")) {
+        return match (preference) {
+            case Some(true) => ["${base}-dynamic"]
+            case Some(false) => ["${base}-static"]
+            case None => ["${base}-dynamic", "${base}-static"]
+        }
     }
-    let shared = if (triplet.contains("-mingw")) {
+    if (base.endsWith("-windows")) {
+        return match (preference) {
+            case Some(true) => [base]
+            case Some(false) => ["${base}-static", "${base}-static-md"]
+            case None => [base, "${base}-static", "${base}-static-md"]
+        }
+    }
+    if (base.endsWith("-linux") || base.endsWith("-osx")) {
+        return match (preference) {
+            case Some(true) => ["${base}-dynamic", base]
+            case _ => [base, "${base}-dynamic"]
+        }
+    }
+    [base]
+}
+
+private func candidates(triplet: String, name: String, preferShared: Bool): Array<(String, ?LinkKind)> {
+    if (triplet.contains("-windows")) {
+        // Outside the static triplets a .lib can be a static archive or an import library.
+        return [("${name}.lib", if (triplet.contains("-static")) { Some(LinkKind.Static) } else { None })]
+    }
+    let sharedFile = if (triplet.contains("-mingw")) {
         "lib${name}.dll.a"
     } else if (triplet.contains("-osx") || triplet.contains("-ios")) {
         "lib${name}.dylib"
     } else {
         "lib${name}.so"
     }
-    [(shared, Some(LinkKind.Dylib)), ("lib${name}.a", Some(LinkKind.Static))]
+    let sharedEntry: (String, ?LinkKind) = (sharedFile, Some(LinkKind.Dylib))
+    let staticEntry: (String, ?LinkKind) = ("lib${name}.a", Some(LinkKind.Static))
+    if (preferShared) {
+        [sharedEntry, staticEntry]
+    } else {
+        [staticEntry, sharedEntry]
+    }
 }
 
 private func checkComponent(text: String): Unit {
@@ -101,7 +248,8 @@ private func checkComponent(text: String): Unit {
     }
 }
 
-private func defaultTriplet(target: String): String {
+/** Architecture and platform part of the triplet, without a linkage suffix. */
+private func baseTriplet(target: String): String {
     let triple = Triple.parse(target) ?? throw VcpkgException("unknown target `${target}`; set triplet explicitly")
     let arch = match (triple.arch) {
         case X86_64 => "x64"
@@ -120,7 +268,7 @@ private func defaultTriplet(target: String): String {
         case Darwin => "osx"
         case Ios => "ios"
         case Windows => match (triple.environment) {
-            case Mingw | Gnu => "mingw-dynamic"
+            case Mingw | Gnu => "mingw"
             case _ => "windows"
         }
         case _ => throw VcpkgException("unsupported platform in `${target}`; set triplet explicitly")

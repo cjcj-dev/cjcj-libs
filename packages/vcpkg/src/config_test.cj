@@ -34,7 +34,9 @@ class ConfigTest {
 
     private func install(path: String): Path {
         let file = root.join("installed").join(path)
-        Directory.create(file.parent, recursive: true)
+        if (!exists(file.parent)) {
+            Directory.create(file.parent, recursive: true)
+        }
         File.writeTo(file, [])
         file
     }
@@ -98,5 +100,75 @@ class ConfigTest {
         let unset = @AssertThrows(config().findLibrary("z"))
         @Expect(unset is BuildEnvException)
         @Expect(lines.isEmpty())
+    }
+
+    @TestCase
+    func defaultTripletAppliesToMatchingTargetsOnly(): Unit {
+        variables["HOST"] = "x86_64-unknown-linux-gnu"
+        variables["VCPKG_DEFAULT_TRIPLET"] = "x64-linux-release"
+        let native = install("x64-linux-release/lib/libz.a")
+        let cross = install("arm64-linux/lib/libz.a")
+        @Expect(config().findLibrary("z").linkFile, native)
+        variables["CJPM_TARGET"] = "aarch64-unknown-linux-gnu"
+        @Expect(config().findLibrary("z").linkFile, cross)
+        variables["VCPKG_DEFAULT_TRIPLET"] = "arm64-linux-release"
+        let release = install("arm64-linux-release/lib/libz.a")
+        @Expect(config().findLibrary("z").linkFile, release)
+        variables["VCPKG_TARGET_TRIPLET"] = "arm64-linux"
+        @Expect(config().findLibrary("z").linkFile, cross)
+    }
+
+    @TestCase
+    func linkagePreference(): Unit {
+        let shared = install("x64-linux/lib/libz.so")
+        let archive = install("x64-linux/lib/libz.a")
+        @Expect(config().findLibrary("z").linkFile, shared)
+        @Expect(config().dynamic(false).findLibrary("z").linkFile, archive)
+        variables["VCPKG_DYNAMIC"] = "0"
+        @Expect(config().findLibrary("z").linkFile, archive)
+        @Expect(config().dynamic(true).findLibrary("z").linkFile, shared)
+        variables["VCPKG_DYNAMIC"] = "maybe"
+        let invalid = @AssertThrows(config().findLibrary("z"))
+        @Expect(invalid is VcpkgException)
+    }
+
+    @TestCase
+    func triesTheLinkageVariantsOfAPlatform(): Unit {
+        variables["TARGET"] = "x86_64-w64-mingw32"
+        install("x64-mingw-static/lib/libz.a")
+        let mingw = config().findLibrary("z")
+        @Expect(mingw.triplet, "x64-mingw-static")
+        @Expect(mingw.binDir, root.join("installed/x64-mingw-static/bin"))
+        let missing = @AssertThrows(config().dynamic(true).findLibrary("z"))
+        @Expect(missing.message.contains("x64-mingw-dynamic"))
+        variables["TARGET"] = "x86_64-pc-windows-msvc"
+        install("x64-windows/lib/z.lib")
+        install("x64-windows-static/lib/z.lib")
+        lines.clear()
+        @Expect(config().findLibrary("z").kind.isNone())
+        @Expect(lines[1], "cjpm::link-lib=z")
+        config().dynamic(false).findLibrary("z")
+        @Expect(lines[3], "cjpm::link-lib=static=z")
+        variables["TARGET"] = "aarch64-apple-darwin"
+        install("arm64-osx-dynamic/lib/libz.dylib")
+        @Expect(config().findLibrary("z").triplet, "arm64-osx-dynamic")
+    }
+
+    @TestCase
+    func metadataSwitchesAndInstalledDirectory(): Unit {
+        let file = root.join("vcpkg_installed/x64-linux/debug/lib/libz.a")
+        Directory.create(file.parent, recursive: true)
+        File.writeTo(file, [])
+        variables.remove("VCPKG_ROOT")
+        variables["CJPM_MANIFEST_DIR"] = root.toString()
+        let found = config().installedDir("vcpkg_installed").debug(true).emitMetadata(false).findLibrary("z")
+        @Expect(found.linkFile, file)
+        @Expect(found.binDir, root.join("vcpkg_installed/x64-linux/debug/bin"))
+        @Expect(lines.isEmpty())
+        config().installedDir(root.join("vcpkg_installed")).debug(true).cjpmMetadata(false).envMetadata(true)
+            .findLibrary("z")
+        @Expect(lines.toArray(), ["cjpm::rerun-if-env-changed=VCPKG_ROOT",
+            "cjpm::rerun-if-env-changed=VCPKG_TARGET_TRIPLET", "cjpm::rerun-if-env-changed=VCPKG_DEFAULT_TRIPLET",
+            "cjpm::rerun-if-env-changed=VCPKG_DYNAMIC"])
     }
 }
