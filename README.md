@@ -1,6 +1,6 @@
 # cjcj-libs
 
-这 12 个仓颉包供 cjpm 构建脚本 `build.cj` 使用。按需引入即可，无需安装第三方仓颉库。编译、查询和构建命令使用主机上已安装的工具。
+这 11 个仓颉包供 cjpm 构建脚本 `build.cj` 使用。按需引入即可，无需安装第三方仓颉库。编译、查询和构建命令使用主机上已安装的工具。
 
 | 包 | 常用入口与用途 | Rust 生态参考 |
 | --- | --- | --- |
@@ -14,8 +14,9 @@
 | [`ninja`](packages/ninja) | `Runner().run()`：调用 Ninja、Make 或 NMake | `std::process::Command` |
 | [`pkg_config`](packages/pkg_config) | `Config().probe()`：通过 pkg-config 查找系统库 | `pkg-config` |
 | [`vcpkg`](packages/vcpkg) | `Config().findLibrary()`：查找 vcpkg 已安装的目标库 | `vcpkg` |
-| [`bindgen_lite`](packages/bindgen_lite) | `generateFile()`：把简单的 C 头文件转换成仓颉声明 | `bindgen` 的功能子集 |
 | [`fs_glob`](packages/fs_glob) | `glob()`、`stageFiles()`：匹配、复制文件，按需写入 | `glob` |
+
+从 C 头文件生成仓颉 FFI 声明请使用社区工具 [cjbind](https://github.com/cjbind/cjbind)，本仓库不提供绑定生成。
 
 ## 引入依赖
 
@@ -245,21 +246,6 @@ main(): Int64 {
 可以用 `.triplet("x64-windows-static")` 显式指定目录，其次读取 `VCPKG_TARGET_TRIPLET`。否则根据 `CJPM_TARGET`（未设置时取 `TARGET`）推导，例如 `x86_64-unknown-linux-gnu` 对应 `x64-linux`，`aarch64-apple-darwin` 对应 `arm64-osx`，`x86_64-w64-mingw32` 对应 `x64-mingw-dynamic`。找不到目标库时抛出 `VcpkgException`，不回退到主机目录。
 
 `cmake`、`pkg_config` 和 `vcpkg` 都导出 `Config`。同时使用时请改名，例如 `import cmake.Config as CMakeConfig`。
-
-## bindgen_lite：生成仓颉声明
-
-```cangjie
-import bindgen_lite.generateFile
-import build_env.cjcEnv
-
-main(): Int64 {
-    let api = generateFile("native/include/demo.h", packageName: "demo.ffi", fileName: "api.cj")
-    cjcEnv("DEMO_BINDINGS", api.toString())
-    0
-}
-```
-
-相对路径以 `CJPM_MANIFEST_DIR` 为基准。示例写入 `OUT_DIR/api.cj`，并输出 `rerun-if-changed`。只需源码字符串时用 `generate(headerText)`。支持简单宏、枚举、类型别名和函数原型，不展开 `#include` 或条件编译，也不推导结构体布局。仍需把生成的声明纳入编译并链接 C 实现。
 
 ## build_env：环境变量与指令
 
