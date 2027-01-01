@@ -1,5 +1,6 @@
 package which
 
+import std.env.getTempDirectory
 import std.env.{getWorkingDirectory, getVariable}
 import std.fs.*
 import std.unittest.*
@@ -119,5 +120,28 @@ func hostWindowsExtensions() {
             @Expect(which("driver", path: root.toString(), pathExt: ".BAT;.EXE").isSome())
             @Expect(which(tool.toString(), path: None, pathExt: ".EXE").getOrThrow(), tool.toString())
             @Expect(which("driver", path: root.toString(), pathExt: ".CMD").isNone())
+    }
+}
+
+@Test
+func searchesFromAnExplicitDirectory() {
+    let root = canonicalize(Directory.createTemp(getTempDirectory()))
+    try {
+        for (dir in ["bin", "alt"]) {
+            Directory.create(root.join(dir))
+            let tool = root.join(dir).join("o152tool")
+            File.writeTo(tool, "#!/bin/sh\n".toArray())
+            FileInfo(tool).setExecutable(true)
+        }
+        let cwd = root.toString()
+        let direct = whichIn("./bin/o152tool", None, cwd).getOrThrow()
+        @Expect(canonicalize(direct), root.join("bin/o152tool"))
+        let onPath = whichIn("o152tool", "missing:alt:bin", cwd).getOrThrow()
+        @Expect(canonicalize(onPath), root.join("alt/o152tool"))
+        @Expect(whichAllIn("o152tool", "missing:alt:bin", cwd).size, 2)
+        @Expect(whichIn("bin", ".", cwd).isNone())
+        @Expect(whichIn("./bin/o152tool", None, root.join("alt").toString()).isNone())
+    } finally {
+        remove(root, recursive: true)
     }
 }

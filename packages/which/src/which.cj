@@ -70,7 +70,8 @@ private func extensions(name: String, pathExt: String): Array<String> {
     return suffixes.toArray()
 }
 
-internal func search(name: String, path: ?String, pathExt: String, windows: Bool, first: Bool): Array<String> {
+internal func search(name: String, path: ?String, pathExt: String, windows: Bool, first: Bool,
+    cwd!: ?String = None): Array<String> {
     if (name.isEmpty() || name.contains("\0") || name.endsWith("/") || (windows && name.endsWith("\\"))) {
         return []
     }
@@ -116,7 +117,7 @@ internal func search(name: String, path: ?String, pathExt: String, windows: Bool
         let full = if (base.isAbsolute()) {
             base
         } else {
-            getWorkingDirectory().join(base)
+            baseDirectory(cwd).join(base)
         }
         for (ext in suffixes) {
             let candidate = full.toString() + ext
@@ -136,6 +137,14 @@ internal func search(name: String, path: ?String, pathExt: String, windows: Bool
     return found.toArray()
 }
 
+private func baseDirectory(cwd: ?String): Path {
+    match (cwd) {
+        case Some(dir) where Path(dir).isAbsolute() => Path(dir)
+        case Some(dir) => getWorkingDirectory().join(dir)
+        case None => getWorkingDirectory()
+    }
+}
+
 // A missing PATH still permits explicit paths. No implicit cwd search on Windows.
 public func which(name: String, path!: ?String = getVariable("PATH"),
     pathExt!: String = getVariable("PATHEXT") ?? ""): ?String {
@@ -150,4 +159,20 @@ public func which(name: String, path!: ?String = getVariable("PATH"),
 public func whichAll(name: String, path!: ?String = getVariable("PATH"),
     pathExt!: String = getVariable("PATHEXT") ?? ""): Array<String> {
     return search(name, path, pathExt, windowsHost, false)
+}
+
+// Like `which`, but relative names and relative PATH entries start at `cwd`.
+public func whichIn(name: String, path: ?String, cwd: String,
+    pathExt!: String = getVariable("PATHEXT") ?? ""): ?String {
+    let found = search(name, path, pathExt, windowsHost, true, cwd: cwd)
+    return if (found.isEmpty()) {
+        None
+    } else {
+        Some(found[0])
+    }
+}
+
+public func whichAllIn(name: String, path: ?String, cwd: String,
+    pathExt!: String = getVariable("PATHEXT") ?? ""): Array<String> {
+    return search(name, path, pathExt, windowsHost, false, cwd: cwd)
 }
