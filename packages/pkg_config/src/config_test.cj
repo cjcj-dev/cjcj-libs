@@ -145,4 +145,25 @@ class ConfigTest {
         variables["PKG_CONFIG"] = "no-such-pkg-config"
         @Expect(reason(config(), "demo"), "not installed")
     }
+
+    @TestCase
+    func metadataAliasesAndCompilerFlags(): Unit {
+        let library = config().emitMetadata(false).probe("demo")
+        @Expect(library.cflags, ["-I${root}/include", "-DDEMO=1"])
+        @Expect(lines.isEmpty())
+        config().cargoMetadata(false).probe("demo")
+        @Expect(lines.isEmpty())
+        config().cargoMetadata(true).probe("demo")
+        @Expect(!lines.isEmpty())
+    }
+
+    @TestCase
+    func parsesSeparatedOptionsAndVersionedLibraries(): Unit {
+        let flags = ParsedFlags("-pthread -I /inc -isystem /sys -D A=1 -L /lib -l foo /lib/libz.so.1 /lib/notes.txt -L")
+        @Expect(flags.cflags.toArray(), ["-pthread", "-I/inc", "-isystem", "/sys", "-DA=1"])
+        @Expect(flags.includePaths.toArray(), [Path("/inc"), Path("/sys")])
+        @Expect(flags.linkPaths.toArray(), [Path("/lib")])
+        @Expect(flags.libs.toArray(), ["foo"])
+        @Expect(flags.linkFiles.toArray(), [Path("/lib/libz.so.1")])
+    }
 }

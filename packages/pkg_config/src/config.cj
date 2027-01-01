@@ -20,7 +20,7 @@ public class Config {
     private let constraints = ArrayList<(String, String)>()
     private let extraArgs = ArrayList<String>()
     private var staticLink: ?Bool = None
-    private var emitMetadata = true
+    private var printMetadata = true
     private var emitEnvMetadata = true
     private var targetTriple: ?String = None
     private var hostTriple: ?String = None
@@ -75,8 +75,18 @@ public class Config {
 
     /** Whether to print link directives; on by default. */
     public func cjpmMetadata(enabled: Bool): Config {
-        emitMetadata = enabled
+        printMetadata = enabled
         this
+    }
+
+    /** Same as `cjpmMetadata`. */
+    public func emitMetadata(enabled: Bool): Config {
+        cjpmMetadata(enabled)
+    }
+
+    /** Same as `cjpmMetadata`, under the name used by the Rust crate. */
+    public func cargoMetadata(enabled: Bool): Config {
+        cjpmMetadata(enabled)
     }
 
     /** Whether to print `rerun-if-env-changed` for the variables read; on by default. */
@@ -117,7 +127,7 @@ public class Config {
         let flags = ParsedFlags(run(program, childEnv, queryArgs(name, isStatic)))
         let version = run(program, childEnv, ["--modversion", name]).trimAscii()
         let library = Library(flags, version)
-        if (emitMetadata) {
+        if (printMetadata) {
             emitLink(library, isStatic, variables)
         }
         library

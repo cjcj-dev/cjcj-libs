@@ -46,6 +46,8 @@ public class Library {
     public let linkArgs: Array<String>
     /** Libraries given by path, such as `/opt/lib/libfoo.a`. */
     public let linkFiles: Array<Path>
+    /** Every compiler option, in the order reported, ready to pass to a C compiler. */
+    public let cflags: Array<String>
     public let version: String
 
     init(flags: ParsedFlags, version: String) {
@@ -57,6 +59,7 @@ public class Library {
         this.defines = flags.defines
         this.linkArgs = flags.linkArgs.toArray()
         this.linkFiles = flags.linkFiles.toArray()
+        this.cflags = flags.cflags.toArray()
         this.version = version
     }
 }
@@ -70,6 +73,7 @@ class ParsedFlags {
     let defines = HashMap<String, ?String>()
     let linkArgs = ArrayList<String>()
     let linkFiles = ArrayList<Path>()
+    let cflags = ArrayList<String>()
 
     init(output: String) {
         let words = splitFlags(output)
@@ -83,11 +87,18 @@ class ParsedFlags {
                         addUnique(frameworks, words[i])
                     } else {
                         addUnique(includePaths, Path(words[i]))
+                        cflags.add(word)
+                        cflags.add(words[i])
                     }
                     i++
                 }
             } else if (word.startsWith("-Wl,")) {
                 parseLinkerOption(word)
+            } else if (["-I", "-L", "-F", "-D", "-l"].contains(word)) {
+                if (i < words.size) {
+                    parseShortOption(word + words[i])
+                    i++
+                }
             } else if (word.size > 2) {
                 parseShortOption(word)
             }
@@ -96,6 +107,10 @@ class ParsedFlags {
 
     private func parseShortOption(word: String): Unit {
         let value = word[2..]
+        let linkOnly = word.startsWith("-L") || word.startsWith("-l") || word == "-rdynamic" || word == "-static"
+        if (word.startsWith("-") && !linkOnly) {
+            addUnique(cflags, word)
+        }
         match (word[0..2]) {
             case "-L" => addUnique(linkPaths, Path(value))
             case "-F" => addUnique(frameworkPaths, Path(value))
@@ -108,7 +123,7 @@ class ParsedFlags {
                 }
             case _ =>
                 let path = Path(word)
-                if (path.isAbsolute() && (word.endsWith(".a") || word.endsWith(".so") || word.endsWith(".dylib"))) {
+                if (path.isAbsolute() && isLibraryFile(path.fileName)) {
                     addUnique(linkFiles, path)
                 }
         }
@@ -122,6 +137,15 @@ class ParsedFlags {
             linkArgs.add(word)
         }
     }
+}
+
+private func isLibraryFile(name: String): Bool {
+    for (suffix in [".a", ".so", ".dylib", ".tbd", ".lib"]) {
+        if (name.endsWith(suffix)) {
+            return true
+        }
+    }
+    name.contains(".so.")
 }
 
 private func addUnique<T>(list: ArrayList<T>, item: T): Unit where T <: Equatable<T> {
