@@ -277,7 +277,7 @@ public class Build {
 
     /** Toolchain lookup for the configured target and host. */
     public func toolchain(): Toolchain {
-        Toolchain(context, targetTriple ?? context.target(), hostTriple ?? context.host())
+        Toolchain(context, targetTriple ?? context.effectiveTarget(), hostTriple ?? context.host())
     }
 
     /** Like `compile`, but returns failures instead of throwing and does not print `cjpm::error`. */

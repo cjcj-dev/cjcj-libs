@@ -149,6 +149,17 @@ class ConfigTest {
     }
 
     @TestCase
+    func guardsX32FromHostPackages(): Unit {
+        let x32 = "x86_64-unknown-linux-gnux32"
+        variables["HOST_PKG_CONFIG_ALLOW_CROSS"] = "1"
+        @Expect(reason(config().target(x32), "demo"), "cross")
+        variables["CJPM_TARGET"] = x32
+        @Expect(reason(config(), "demo"), "cross")
+        variables["TARGET_PKG_CONFIG_ALLOW_CROSS"] = "1"
+        @Expect(reason(config(), "demo"), "found")
+    }
+
+    @TestCase
     func explainsWhyAProbeIsNotPossible(): Unit {
         variables["DEMO_NO_PKG_CONFIG"] = "1"
         @Expect(reason(config(), "demo"), "disabled by DEMO_NO_PKG_CONFIG")

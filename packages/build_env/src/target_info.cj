@@ -9,6 +9,8 @@ public struct TargetInfo {
     public let os: String
     /** `gnu`, `musl`, `msvc`, `mingw`, `sim` or an empty string. */
     public let env: String
+    /** ABI spelling before grouping variants such as `gnux32` into the cjpm environment. */
+    public let abi: String
 
     public init(triple: String) {
         let parts = triple.split("-")
@@ -18,10 +20,12 @@ public struct TargetInfo {
             Array<String>()
         }
         let detectedOs = detectOs(tail)
+        let (environment, abiName) = detectAbi(tail, detectedOs)
         this.triple = triple
         this.arch = normalizeArch(parts[0])
         this.os = detectedOs
-        this.env = detectEnv(tail, detectedOs)
+        this.abi = abiName
+        this.env = environment
     }
 
     public prop family: String {
@@ -42,7 +46,7 @@ public struct TargetInfo {
     public prop pointerWidth: Int64 {
         get() {
             // x32 and ILP32 use 32-bit pointers on a 64-bit architecture.
-            if (triple.endsWith("x32") || triple.endsWith("ilp32")) {
+            if (abi.endsWith("x32") || abi.endsWith("ilp32")) {
                 return 32
             }
             match (arch) {
@@ -75,7 +79,8 @@ public struct TargetInfo {
 
     /** Whether both triples name the same architecture, OS and ABI, ignoring vendor and OS version. */
     public func isEquivalent(other: TargetInfo): Bool {
-        arch == other.arch && os == other.os && env == other.env
+        arch == other.arch && os == other.os && abi == other.abi &&
+            pointerWidth == other.pointerWidth && endian == other.endian
     }
 
     public prop isApple: Bool {
@@ -140,23 +145,26 @@ private func detectOs(parts: Array<String>): String {
     "none"
 }
 
-private func detectEnv(parts: Array<String>, os: String): String {
+private func detectAbi(parts: Array<String>, os: String): (String, String) {
     for (part in parts) {
         if (part.startsWith("msvc")) {
-            return "msvc"
+            return ("msvc", "msvc")
         }
         if (part.startsWith("mingw") || (os == "windows" && part.startsWith("gnu"))) {
-            return "mingw"
+            return ("mingw", "mingw")
         }
         if (part.startsWith("musl")) {
-            return "musl"
+            return ("musl", part)
         }
         if (part.startsWith("gnu")) {
-            return "gnu"
+            return ("gnu", part)
+        }
+        if (part.startsWith("eabi") || part.endsWith("x32") || part.endsWith("ilp32")) {
+            return ("", part)
         }
         if (part == "simulator" || part == "sim") {
-            return "sim"
+            return ("sim", "sim")
         }
     }
-    ""
+    ("", "")
 }

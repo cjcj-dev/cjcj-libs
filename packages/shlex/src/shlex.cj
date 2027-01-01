@@ -98,6 +98,55 @@ public func tryJoin(args: Array<String>): ?String {
     return String.join(words.toArray(), delimiter: " ")
 }
 
+/** Inverse of `joinWindows` for argument lists, rejecting NUL and unmatched quotes. */
+public func splitWindows(line: String): ?Array<String> {
+    if (line.contains("\0")) {
+        return None
+    }
+    let args = ArrayList<String>()
+    let word = StringBuilder()
+    var quoted = false
+    var started = false
+    var slashes = 0
+    for (c in line.toRuneArray()) {
+        if (c == r'\\') {
+            slashes++
+            started = true
+            continue
+        }
+        // Only a run immediately before a quote encodes pairs of backslashes.
+        let count = if (c == r'"') { slashes / 2 } else { slashes }
+        for (_ in 0..count) {
+            word.append(r'\\')
+        }
+        if (c == r'"' && slashes % 2 == 0) {
+            quoted = !quoted
+        } else if (!quoted && (c == r' ' || c == r'\t')) {
+            if (started) {
+                args.add(word.toString())
+                word.reset()
+            }
+            slashes = 0
+            started = false
+            continue
+        } else {
+            word.append(c)
+        }
+        slashes = 0
+        started = true
+    }
+    if (quoted) {
+        return None
+    }
+    for (_ in 0..slashes) {
+        word.append(r'\\')
+    }
+    if (started) {
+        args.add(word.toString())
+    }
+    args.toArray()
+}
+
 // Quote one non-program argument for CommandLineToArgvW (no cmd.exe layer).
 public func quoteWindows(arg: String): String {
     if (arg.contains("\0")) {

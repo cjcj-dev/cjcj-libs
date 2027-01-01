@@ -119,6 +119,26 @@ class ConfigTest {
     }
 
     @TestCase
+    func requiresExplicitTripletForX32(): Unit {
+        variables["HOST"] = "x86_64-unknown-linux-gnu"
+        variables["CJPM_TARGET"] = "x86_64-unknown-linux-gnux32"
+        variables["VCPKG_DEFAULT_TRIPLET"] = "x64-linux-release"
+        install("x64-linux-release/lib/libz.a")
+        install("x64-linux/lib/libz.a")
+        let invalid = @AssertThrows(config().findLibrary("z"))
+        @Expect(invalid is VcpkgException)
+        @Expect(lines.isEmpty())
+        let custom = install("x32-linux/lib/libz.a")
+        variables["VCPKG_TARGET_TRIPLET"] = "x32-linux"
+        @Expect(config().findLibrary("z").linkFile, custom)
+
+        variables.remove("VCPKG_TARGET_TRIPLET")
+        variables["HOST"] = "x86_64-unknown-linux-gnux32"
+        variables["CJPM_TARGET"] = "x86_64-unknown-linux-gnu"
+        @Expect(config().findLibrary("z").triplet, "x64-linux")
+    }
+
+    @TestCase
     func linkagePreference(): Unit {
         let shared = install("x64-linux/lib/libz.so")
         let archive = install("x64-linux/lib/libz.a")

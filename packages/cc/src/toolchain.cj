@@ -1,6 +1,7 @@
 package cc
 
 import build_env.*
+import shlex.{split, splitWindows}
 import std.collection.*
 import std.fs.*
 
@@ -367,14 +368,24 @@ public class Toolchain {
         if (let Some(whole) <- locate(command)) {
             return CompilerCandidate(whole)
         }
-        let words = command.split(" ", removeEmpty: true)
+        let words = commandWords(command, "compiler command")
+        if (words.isEmpty() || words[0].isEmpty()) {
+            throw CcException("the configured compiler command is blank")
+        }
         if (words.size > 1 && LAUNCHERS.contains(Path(words[0]).fileNameWithoutExtension)) {
             return CompilerCandidate(mustLocate(words[1]), wrapper: mustLocate(words[0]), extraArgs: words[2..])
         }
-        if (words.isEmpty()) {
-            throw CcException("the configured compiler command is blank")
-        }
         CompilerCandidate(mustLocate(words[0]), extraArgs: words[1..])
+    }
+
+    func commandWords(text: String, label: String): Array<String> {
+        // Environment values are argument lists, not shell scripts: keep literal '#'.
+        let words = if (host.os == "windows") {
+            splitWindows(text)
+        } else {
+            split(text, comments: false)
+        }
+        words ?? throw CcException("invalid quoting, escape or NUL in ${label}")
     }
 
     private func mustLocate(name: String): Path {

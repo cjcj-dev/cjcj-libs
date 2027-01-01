@@ -192,6 +192,46 @@ class FilesTest {
     }
 
     @TestCase
+    func stagingDistinguishesMissingPathsFromErrors(): Unit {
+        let source = root.join("src")
+        let stage = root.join("stage")
+        @Expect(stageFiles(root.join("missing"), "*", to: stage).isEmpty())
+        SymbolicLink.create(source.join("missing.c"), to: root.join("absent"))
+        @Expect(stageFiles(source, "missing.c", to: stage).isEmpty())
+        let invalid = @AssertThrows(stageFiles(source.join("a.c"), "*", to: stage))
+        @Expect(invalid is FSException)
+        let loop = source.join("loop.c")
+        SymbolicLink.create(loop, to: loop)
+        @Expect(glob(source, "*.c").size, 2)
+        let error = @AssertThrows(stageFiles(source, "*.c", to: stage))
+        @Expect(error is FSException)
+        @Expect(error.message.contains("loop.c"))
+        @Expect(!exists(stage))
+    }
+
+    @TestCase
+    func stagingReportsUnreadableSubtrees(): Unit {
+        let source = root.join("src")
+        let subtree = source.join("deep")
+        let info = FileInfo(subtree)
+        try {
+            info.setReadable(false)
+            // Privileged processes can still list a directory without read permission.
+            try {
+                Directory.readFrom(subtree)
+            } catch (_: FSException) {
+                @Expect(glob(source, "**/*.c").size, 2)
+                let error = @AssertThrows(stageFiles(source, "**/*.c", to: root.join("stage")))
+                @Expect(error is FSException)
+                @Expect(error.message.contains("deep"))
+                @Expect(!exists(root.join("stage")))
+            }
+        } finally {
+            info.setReadable(true)
+        }
+    }
+
+    @TestCase
     func ensuresDirectories(): Unit {
         @Expect(exists(ensureDir(root.join("x/y/z"))), true)
         ensureDir(root.join("x/y/z"))

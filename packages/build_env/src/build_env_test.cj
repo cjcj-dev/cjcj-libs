@@ -225,6 +225,23 @@ class TargetVariablesTest {
     }
 
     @TestCase
+    func separatesTargetAbis(): Unit {
+        let env = envOf([("HOST_CC", "native"), ("TARGET_CC", "cross")])
+        let x32 = "x86_64-unknown-linux-gnux32"
+        let host = "x86_64-unknown-linux-gnu"
+        @Expect(TargetInfo(x32).env, "gnu")
+        @Expect(TargetInfo(x32).abi, "gnux32")
+        for ((target, native) in [(x32, host), (host, x32), ("armeb-linux-gnu", "arm-linux-gnu"),
+            ("arm-linux-gnueabihf", "arm-linux-gnueabi")]) {
+            let variables = TargetVariables(env, target, native)
+            @Expect(!variables.target.isEquivalent(variables.host))
+            @Expect(variables.isCross)
+            @Expect(variables.targeted("CC"), Some("cross"))
+        }
+        @Expect(TargetVariables(env, x32, "x86_64-linux-gnux32").targeted("CC"), Some("native"))
+    }
+
+    @TestCase
     func treatsEquivalentTriplesAsNative(): Unit {
         @Expect(TargetVariables(envOf([]), "x86_64-pc-linux-gnu", "x86_64-unknown-linux-gnu").isCross, false)
         @Expect(TargetVariables(envOf([]), "x86_64-linux-musl", "x86_64-unknown-linux-gnu").isCross, true)

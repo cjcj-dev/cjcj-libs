@@ -90,7 +90,7 @@ main(): Int64 {
 
 `split` 遵循 POSIX 引号和转义规则，不展开变量或通配符。引号不配对时返回 `None`。调用进程时直接传参数数组；只有需要命令字符串时才用 `tryJoin`。`quoteWindows` 处理单个 Windows 参数，不处理 cmd.exe 或 PowerShell 语法。
 
-默认把 `#` 开头的内容当作注释，`comments: false` 关闭这一行为。`joinWindows` 连接多个 Windows 参数。
+默认把 `#` 开头的内容当作注释，`comments: false` 关闭这一行为。`joinWindows` 连接多个 Windows 参数，`splitWindows` 将其拆回参数数组。
 
 ## autocfg：探测编译器能力
 
@@ -143,9 +143,9 @@ cjpm::rerun-if-changed=native/add.c
 ...
 ```
 
-- 优化级别、调试信息、目标平台和并行数取自 `OPT_LEVEL`、`DEBUG`、`TARGET`、`NUM_JOBS`，可以用同名方法覆盖。
+- 优化级别、调试信息、目标平台和并行数取自 `OPT_LEVEL`、`DEBUG`、`CJPM_TARGET`（未设置时取 `TARGET`）、`NUM_JOBS`，可以用同名方法覆盖。
 - 相对路径以 `CJPM_MANIFEST_DIR` 为基准。
-- 目标文件会缓存。编译命令、源文件以及它包含的非系统头文件的内容都没有变化时，不会重新编译。这些头文件也会出现在 `rerun-if-changed` 中。
+- C/C++ 目标文件的缓存检查编译器、命令和依赖文件列出的输入，包括系统头文件。这些头文件也会出现在 `rerun-if-changed` 中。依赖文件缺失或不可读时不缓存。汇编源码每次都重新编译。
 - C++ 源码需要调用 `.cpp(true)`，并会链接目标平台默认的 C++ 运行库；用 `.cppLinkStdlib(name)` 可以指定，传入空字符串则不链接。
 - `.emitMetadata(false)` 关闭链接和重建指令，`.staticFlag(true)` 传入 `-static`，`.object(path)` 加入已编译的目标文件。汇编源码忽略 `-std=` 和警告选项，但保留 `-Wa,` 与 `-Wp,`。
 - `compile` 失败时输出 `cjpm::error` 并抛出 `CcException`。需要自行处理失败时用 `tryCompile`，它返回 `Compiled(path)` 或 `Failed(exception)`。
@@ -161,7 +161,7 @@ cjpm::rerun-if-changed=native/add.c
 3. `TARGET_CC`（本机编译时为 `HOST_CC`）
 4. `CC`
 
-`CC` 可以带启动器或参数，如 `CC="ccache clang"`。
+`CC` 可以带启动器或参数，如 `CC='ccache "my tools/clang"'`。在 POSIX 主机上，`CC`、`CXX`、`CFLAGS` 和 `CXXFLAGS` 按引号和转义拆分，不把 `#` 当作注释。引号未闭合时报错。
 
 | 目标 | 相关变量 |
 | --- | --- |
@@ -266,6 +266,8 @@ main(): Int64 {
 
 可以用 `.triplet("x64-windows-static")` 显式指定目录，其次读取 `VCPKG_TARGET_TRIPLET`。本机编译时再读取 `VCPKG_DEFAULT_TRIPLET`；交叉编译时，只有它与目标平台一致才会采用。否则根据 `CJPM_TARGET`（未设置时取 `TARGET`）推导，例如 `x86_64-unknown-linux-gnu` 对应 `x64-linux`，`aarch64-apple-darwin` 对应 `arm64-osx`，`x86_64-w64-mingw32` 对应 `x64-mingw-dynamic`。找不到目标库时抛出 `VcpkgException`，不回退到主机目录。
 
+`x86_64-unknown-linux-gnux32` 使用 32 位指针，不能使用 `x64-linux` 默认目录。请用 `.triplet(...)` 或 `VCPKG_TARGET_TRIPLET` 指定对应的 triplet。
+
 `cmake`、`pkg_config` 和 `vcpkg` 都导出 `Config`。同时使用时请改名，例如 `import cmake.Config as CMakeConfig`。
 
 ## build_env：环境变量与指令
@@ -336,7 +338,7 @@ main(): Int64 {
 - `glob(pattern)` 接受绝对路径，或相对当前工作目录的模式；`matchPattern(pattern, path)` 只匹配字符串，不访问文件系统。
 - `emitRerunIfChanged` 为每个匹配的文件输出 `rerun-if-changed`。之后新增的文件不会触发重建，需要时请另外监视所在目录。
 - `atomicWrite` 先写临时文件再改名；`writeIfChanged` 和 `copyIfChanged` 在内容相同时保留原文件及其时间戳。
-- `stageFiles` 复制匹配的文件并保持相对路径；`ensureDir` 创建目录及其上级目录。
+- `stageFiles` 复制匹配的文件并保持相对路径。路径不存在时跳过，遍历遇到权限或 I/O 错误时抛出异常。`ensureDir` 创建目录及其上级目录。
 
 ## 在测试中使用
 

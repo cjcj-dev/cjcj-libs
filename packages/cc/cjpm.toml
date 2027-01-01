@@ -14,3 +14,4 @@
 [dependencies]
   build_env = { path = "../build_env" }
   fs_glob = { path = "../fs_glob" }
+  shlex = { path = "../shlex" }

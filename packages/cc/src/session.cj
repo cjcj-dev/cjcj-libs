@@ -54,7 +54,7 @@ class CompileSession {
         this.jobs = jobs
         this.childEnv = childEnv
         this.warn = warn
-        this.commonKey = environmentKey(candidate.path, childEnv)
+        this.commonKey = environmentKey(candidate, childEnv)
     }
 
     /** Compiles stale objects with up to `jobs` processes; results keep the order of the sources. */
@@ -100,20 +100,20 @@ class CompileSession {
         let directory = Fnv.hex(Fnv.update(Fnv.SEED, source.parent.toString()))
         let object = outDir.join("${directory}-${source.fileName}.o")
         let depfile = Path(object.toString() + ".d")
-        let isAssembly = source.extensionName == "s"
-        let isPreprocessedAssembly = source.extensionName == "S"
+        let assembly = source.extensionName == "s" || source.extensionName == "S"
+        let requestDeps = source.extensionName != "s"
 
         let arguments = ArrayList<String>()
         for (argument in tool.args) {
             // Language and warning options do not apply to the assembler; `-Wa,` and `-Wp,` do.
             let isWarning = argument.startsWith("-W") && !argument.startsWith("-Wa,") && !argument.startsWith("-Wp,")
-            if ((isAssembly || isPreprocessedAssembly) && (argument.startsWith("-std=") || isWarning)) {
+            if (assembly && (argument.startsWith("-std=") || isWarning)) {
                 continue
             }
             arguments.add(argument)
         }
-        if (!isAssembly) {
-            arguments.add(all: ["-MMD", "-MF", depfile.toString()])
+        if (requestDeps) {
+            arguments.add(all: ["-MD", "-MF", depfile.toString()])
         }
         arguments.add(all: ["-c", source.toString(), "-o", object.toString()])
 
@@ -121,10 +121,17 @@ class CompileSession {
         for (argument in arguments) {
             fingerprint = Fnv.update(fingerprint, argument)
         }
-        if (let Some(inputs) <- cache.lookup(object, fingerprint)) {
-            return ObjectResult(object, cache.key(fingerprint, inputs), inputs)
+        // Even for .S the preprocessor does not see assembler .include directives.
+        if (!assembly && exists(depfile)) {
+            let inputs = readInputs(source, depfile)
+            if (let Some(key) <- cache.key(fingerprint, inputs) && cache.matches(object, key)) {
+                return ObjectResult(object, key, inputs)
+            }
         }
         cache.invalidate(object)
+        if (requestDeps) {
+            removeIfExists(depfile)
+        }
         let (program, all) = invocation(tool.path, tool.wrapper, [arguments.toArray()])
         let output = runCommand(program, all, environment: childEnv)
         if (!output.success) {
@@ -134,25 +141,39 @@ class CompileSession {
         if (!output.stderr.isEmpty()) {
             warn(output.stderr)
         }
-        let inputs = readInputs(source, depfile)
-        cache.store(object, fingerprint, inputs)
-        ObjectResult(object, cache.key(fingerprint, inputs), inputs)
+        let inputs = if (requestDeps) { readInputs(source, depfile) } else { Array<String>() }
+        if (!assembly && let Some(key) <- cache.key(fingerprint, inputs)) {
+            cache.store(object, key)
+            return ObjectResult(object, key, inputs)
+        }
+        // Without a complete input list only the new object can identify the archive member.
+        ObjectResult(object, Fnv.update(fingerprint, File.readFrom(object)), inputs)
     }
 
     private static func readInputs(source: Path, depfile: Path): Array<String> {
-        let inputs = ArrayList<String>([source.toString()])
-        if (exists(depfile)) {
-            for (path in parseDepfile(String.fromUtf8(File.readFrom(depfile)))) {
-                // The compiler runs in the current directory, so its relative paths start there.
-                let absolute = if (Path(path).isAbsolute()) {
-                    Path(path).normalize()
-                } else {
-                    getWorkingDirectory().join(path).normalize()
-                }
-                if (!inputs.contains(absolute.toString())) {
-                    inputs.add(absolute.toString())
-                }
+        let paths = try {
+            let info = FileInfo(depfile)
+            if (!info.isRegular() || !info.canRead()) {
+                return []
             }
+            let text = String.fromUtf8(File.readFrom(depfile))
+            if (text.contains("\0")) {
+                return []
+            }
+            parseDepfile(text)
+        } catch (_: FSException | IllegalArgumentException) {
+            return []
+        }
+        let inputs = ArrayList<String>()
+        let cwd = getWorkingDirectory()
+        for (name in paths) {
+            let path = Path(name)
+            let absolute = if (path.isAbsolute()) { path } else { cwd.join(path) }
+            inputs.add(absolute.normalize().toString())
+        }
+        let expected = if (source.isAbsolute()) { source } else { cwd.join(source) }
+        if (!inputs.contains(expected.normalize().toString())) {
+            return []
         }
         inputs.toArray()
     }
@@ -213,17 +234,17 @@ private func compileFlags(chain: Toolchain, probe: CompilerProbe, settings: Flag
         result.add("-Werror")
     }
     if (let Some(text) <- fromEnv) {
-        result.add(all: text.split(" ", removeEmpty: true))
+        result.add(all: chain.commandWords(text, variable))
     }
     result.toArray()
 }
 
 /** Hash of everything besides the arguments that influences an object: the compiler and its environment. */
-private func environmentKey(compiler: Path, childEnv: Map<String, String>): UInt64 {
-    let info = FileInfo(canonicalize(compiler))
-    var h = Fnv.update(Fnv.SEED, compiler.toString())
-    h = Fnv.combine(h, UInt64(info.size))
-    h = Fnv.update(h, info.lastModificationTime.toString())
+private func environmentKey(compiler: CompilerCandidate, childEnv: Map<String, String>): UInt64 {
+    var h = toolKey(Fnv.SEED, compiler.path)
+    if (let Some(wrapper) <- compiler.wrapper) {
+        h = toolKey(h, wrapper)
+    }
     for (name in ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH"]) {
         h = Fnv.update(h, childEnv.get(name) ?? (getVariable(name) ?? ""))
     }

@@ -90,6 +90,27 @@ class ToolchainTest {
     }
 
     @TestCase
+    func preservesQuotedCompilerArguments(): Unit {
+        let launcher = tool("bin/ccache")
+        let compiler = tool("bin/my tools/cc")
+        let command = "ccache\t'${compiler}' -DNAME=\"two words\" '' #literal"
+        let candidate = chain(LINUX, [("CC", command)]).findCompiler(false, None)
+        @Expect(candidate.wrapper, Some(launcher))
+        @Expect(candidate.path, compiler)
+        @Expect(candidate.extraArgs, ["-DNAME=two words", "", "#literal"])
+        let malformed = @AssertThrows(chain(LINUX, [("CXX", "ccache cc 'open")]).findCompiler(true, None))
+        @Expect(malformed is CcException)
+        @Expect(malformed.message.contains("quot"))
+    }
+
+    @TestCase
+    func selectsTheX32AbiForGnu(): Unit {
+        let cross = chain("x86_64-unknown-linux-gnux32", [])
+        let gcc = CompilerCandidate(tool("bin/gcc"))
+        @Expect(targetFlags(cross, gcc, ToolFamily.Gnu), ["-mx32"])
+    }
+
+    @TestCase
     func findsAndroidNdkTools(): Unit {
         let bin = "ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
         let clang = tool("${bin}/aarch64-linux-android31-clang")

@@ -129,12 +129,12 @@ class BuildTest {
     @TestCase
     func printsLinkAndRerunDirectives(): Unit {
         fixture.demo().compile("demo")
-        @Expect(fixture.lines.toArray()[0..4], [
+        @Expect(fixture.lines.toArray()[0..3], [
             "cjpm::link-search=native=${fixture.out}",
             "cjpm::link-lib=static=demo",
-            "cjpm::rerun-if-changed=src/demo.c",
-            "cjpm::rerun-if-changed=${fixture.root}/include/demo.h"
+            "cjpm::rerun-if-changed=src/demo.c"
         ])
+        @Expect(fixture.lines.contains("cjpm::rerun-if-changed=${fixture.root}/include/demo.h"))
         @Expect(fixture.lines.contains("cjpm::rerun-if-env-changed=CC"), true)
         @Expect(fixture.lines.contains("cjpm::rerun-if-env-changed=CFLAGS"), true)
         fixture.lines.clear()
@@ -160,6 +160,101 @@ class BuildTest {
         @Expect(run("1"), 1)
         @Expect(run("2"), 2)
         @Expect(run("2"), 0)
+    }
+
+    @TestCase
+    func preservesEnvironmentFlagBoundaries(): Unit {
+        fixture.variables["CFLAGS"] = "-I'include dir'\t-DNAME=\"two words\" #literal"
+        let args = fixture.demo().getCompiler().args
+        @Expect(args[args.size - 3..], ["-Iinclude dir", "-DNAME=two words", "#literal"])
+        fixture.variables["CFLAGS"] = "-DNAME='open"
+        let malformed = @AssertThrows(fixture.demo().getCompiler())
+        @Expect(malformed is CcException)
+        @Expect(malformed.message.contains("CFLAGS"))
+    }
+
+    @TestCase
+    func tracksSystemHeaderChanges(): Unit {
+        let compiler = fixture.countingCompiler()
+        func run(): Int64 {
+            fixture.build().file("src/demo.c").define("DEMO_EXTRA", "2").flag("-isystem${fixture.root}/include")
+                .compiler(compiler).compile("demo")
+            fixture.takeCalls()
+        }
+        @Expect(run(), 1)
+        @Expect(run(), 0)
+        fixture.write("include/demo.h", "#define DEMO_BASE 7\n")
+        @Expect(run(), 1)
+    }
+
+    @TestCase
+    func requiresFreshReadableDependencies(): Unit {
+        let compiler = fixture.countingCompiler()
+        let library = fixture.demo().compiler(compiler).compile("demo")
+        let object = fixture.out.join(members(library)[0])
+        let depfile = Path("${object}.d")
+        let record = Path("${object}.inputs")
+        @Expect(fixture.takeCalls(), 1)
+        remove(depfile)
+        fixture.demo().compiler(compiler).compile("demo")
+        @Expect(fixture.takeCalls(), 1)
+
+        // Redirect -MF without touching the old depfile. It must not survive a rebuild.
+        fixture.write("bin/counting-cc", "#!/bin/sh\ncase \" $* \" in\n" +
+            "  *' -c '*) exec cc \"$@\" -MF '${fixture.out}/other.d';;\nesac\nexec cc \"$@\"\n")
+        FileInfo(compiler).setExecutable(true)
+        fixture.demo().compiler(compiler).compile("demo")
+        @Expect(!exists(depfile))
+        @Expect(!exists(record))
+
+        for ((action, value) in [("rm -f", 10), ("chmod 000", 20), (": >", 30)]) {
+            fixture.write("bin/counting-cc", "#!/bin/sh\ncc \"$@\" || exit 1\n" +
+                "case \" $* \" in *' -c '*) ${action} '${depfile}';; esac\n")
+            FileInfo(compiler).setExecutable(true)
+            fixture.demo().compiler(compiler).compile("demo")
+            @Expect(!exists(record))
+            let old = File.readFrom(library)
+            fixture.write("include/demo.h", "#define DEMO_BASE ${value}\n")
+            fixture.demo().compiler(compiler).compile("demo")
+            @Expect(!exists(record))
+            @Expect(File.readFrom(library) != old)
+        }
+    }
+
+    @TestCase
+    func rebuildsAssemblyIncludes(): Unit {
+        for (extension in ["s", "S"]) {
+            let source = "src/asm.${extension}"
+            fixture.write(source, ".include \"${fixture.root}/value.inc\"\n")
+            fixture.write("value.inc", ".byte 1\n")
+            let library = fixture.build().file(source).compile("asm")
+            let old = File.readFrom(library)
+            fixture.write("value.inc", ".byte 2\n")
+            fixture.build().file(source).compile("asm")
+            @Expect(File.readFrom(library) != old)
+        }
+    }
+
+    @TestCase
+    func invalidatesReplacedToolsAtTheSamePath(): Unit {
+        let compiler = fixture.countingCompiler()
+        let archiver = fixture.root.join("bin/test-ar")
+        func installArchiver(message: String): Unit {
+            fixture.write("bin/test-ar", "#!/bin/sh\necho ${message} >> '${fixture.root}/calls'\nexec ar \"$@\"\n")
+            FileInfo(archiver).setExecutable(true)
+        }
+        func run(): Int64 {
+            fixture.demo().compiler(compiler).archiver(archiver).compile("demo")
+            fixture.takeCalls()
+        }
+        installArchiver("first")
+        @Expect(run(), 3)
+        @Expect(run(), 0)
+        installArchiver("other")
+        @Expect(run(), 2)
+        fixture.write("bin/counting-cc", "#!/bin/sh\nexec cc -DREPLACED \"$@\"\n")
+        FileInfo(compiler).setExecutable(true)
+        @Expect(run(), 2)
     }
 
     @TestCase

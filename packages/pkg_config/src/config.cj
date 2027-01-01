@@ -97,7 +97,7 @@ public class Config {
 
     /** Looks up `name` and throws `PkgConfigException` when it is not usable. */
     public func probe(name: String): Library {
-        let variables = TargetVariables(context, targetTriple ?? context.target(), hostTriple ?? context.host())
+        let variables = TargetVariables(context, targetTriple ?? context.effectiveTarget(), hostTriple ?? context.host())
         try {
             probeWith(variables, name)
         } finally {

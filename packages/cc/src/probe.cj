@@ -88,7 +88,7 @@ func targetFlags(chain: Toolchain, candidate: CompilerCandidate, family: ToolFam
         }
         result.add("${option}=${chain.appleDeploymentTarget()}")
     } else if (target.arch == "x86_64") {
-        result.add("-m64")
+        result.add(if (target.pointerWidth == 32) { "-mx32" } else { "-m64" })
     } else if (target.arch == "x86") {
         result.add("-m32")
     }

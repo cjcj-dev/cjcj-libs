@@ -8,54 +8,27 @@ import std.sync.*
 /**
  * Decides whether an object file is still valid.
  *
- * A record next to each object stores the fingerprint of its command and the
- * content hash of every file the compiler read, so touching a file without
- * editing it does not cause a rebuild while editing a header does.
+ * The depfile lists the inputs. A separate record binds their paths and
+ * contents to the command, so a lost or truncated depfile invalidates the hit.
  */
 class ObjectCache {
     private let hashes = HashMap<String, UInt64>()
     private let lock = Mutex()
 
-    /** Files the object depends on, or `None` when it has to be compiled. */
-    func lookup(object: Path, fingerprint: UInt64): ?Array<String> {
+    func matches(object: Path, key: UInt64): Bool {
         let record = recordPath(object)
         if (!exists(object) || !exists(record)) {
-            return None
+            return false
         }
-        let lines = try {
-            String.fromUtf8(File.readFrom(record)).split("\n", removeEmpty: true)
-        } catch (_: Exception) {
-            return None
+        try {
+            File.readFrom(record) == Fnv.hex(key).toArray()
+        } catch (_: FSException) {
+            false
         }
-        if (lines.isEmpty() || lines[0] != header(fingerprint)) {
-            return None
-        }
-        let inputs = ArrayList<String>()
-        for (line in lines[1..]) {
-            let space = line.indexOf(" ") ?? return None
-            let path = line[space + 1..]
-            match (contentHash(path)) {
-                case Some(h) where h.toString() == line[0..space] => inputs.add(path)
-                case _ => return None
-            }
-        }
-        inputs.toArray()
     }
 
-    func store(object: Path, fingerprint: UInt64, inputs: Array<String>): Unit {
-        let text = StringBuilder()
-        text.append(header(fingerprint))
-        for (path in inputs) {
-            // An input that vanished or has a multi-line name cannot be tracked: leave no record.
-            if (path.contains("\n")) {
-                return
-            }
-            match (contentHash(path)) {
-                case Some(h) => text.append("\n${h} ${path}")
-                case None => return
-            }
-        }
-        atomicWrite(recordPath(object), text.toString())
+    func store(object: Path, key: UInt64): Unit {
+        atomicWrite(recordPath(object), Fnv.hex(key))
     }
 
     /** Must run before compiling, so that an interrupted build leaves nothing stale. */
@@ -64,11 +37,14 @@ class ObjectCache {
     }
 
     /** Identifies the object by the command and inputs that produced it. */
-    func key(fingerprint: UInt64, inputs: Array<String>): UInt64 {
+    func key(fingerprint: UInt64, inputs: Array<String>): ?UInt64 {
+        if (inputs.isEmpty()) {
+            return None
+        }
         var h = Fnv.combine(Fnv.SEED, fingerprint)
         for (path in inputs) {
             h = Fnv.update(h, path)
-            h = Fnv.combine(h, contentHash(path) ?? 0)
+            h = Fnv.combine(h, contentHash(path) ?? return None)
         }
         h
     }
@@ -81,7 +57,7 @@ class ObjectCache {
         }
         let h = try {
             Fnv.update(Fnv.SEED, File.readFrom(path))
-        } catch (_: Exception) {
+        } catch (_: FSException | IllegalArgumentException) {
             return None
         }
         synchronized(lock) {
@@ -93,10 +69,20 @@ class ObjectCache {
     private static func recordPath(object: Path): Path {
         Path(object.toString() + ".inputs")
     }
+}
 
-    private static func header(fingerprint: UInt64): String {
-        "cc-object-1 ${fingerprint}"
+/** Include both the invocation name and the executable behind any symlinks. */
+func toolKey(seed: UInt64, program: Path): UInt64 {
+    let info = FileInfo(canonicalize(program))
+    var h = Fnv.update(Fnv.update(seed, program.toString()), info.path.toString())
+    h = Fnv.combine(h, UInt64(info.size))
+    h = Fnv.update(h, info.lastModificationTime.toString())
+    // FileInfo timestamps have second precision. Hash small launchers as well,
+    // without reading a full compiler binary on every invocation.
+    if (info.size <= 65536 && info.canRead()) {
+        return Fnv.update(h, File.readFrom(info.path))
     }
+    h
 }
 
 /** 64-bit FNV-1a. */
@@ -128,7 +114,7 @@ class Fnv {
     }
 }
 
-/** Extracts the prerequisites from a Makefile fragment written by `-MMD`. */
+/** Extracts the prerequisites from a Makefile fragment written by `-MD`. */
 func parseDepfile(text: String): Array<String> {
     let bytes = text.toArray()
     let words = ArrayList<String>()
@@ -162,7 +148,7 @@ func parseDepfile(text: String): Array<String> {
         } else if (c == b'$' && next == b'$') {
             word.add(c)
             i += 2
-        } else if (c == b':' && !inPrerequisites && (next == b' ' || next == b'\n' || next == b'\r')) {
+        } else if (c == b':' && !inPrerequisites && (next == b' ' || next == b'\t' || next == b'\n' || next == b'\r')) {
             word.clear()
             inPrerequisites = true
             i++

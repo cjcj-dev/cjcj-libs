@@ -58,6 +58,7 @@ func adjacentSpecialCharacters() {
         for (b in parts) {
             let args = [a + b, b + a]
             @Expect(split(tryJoin(args).getOrThrow()).getOrThrow(), args)
+            @Expect(splitWindows(joinWindows(args)).getOrThrow(), args)
         }
     }
 }
@@ -67,6 +68,15 @@ func commentsOption() {
     @Expect(split("a #b 'c d'").getOrThrow(), ["a"])
     @Expect(split("a #b 'c d'", comments: false).getOrThrow(), ["a", "#b", "c d"])
     @Expect(split("a # 'open", comments: false).isNone())
+}
+
+@Test
+func splitsWindowsArguments() {
+    let args = ["C:\\my tools\\cc.exe", "", "a\\\"b", "c d\\", "C:\\tools\\"]
+    @Expect(splitWindows(joinWindows(args)).getOrThrow(), args)
+    @Expect(splitWindows("cc\t-DNAME=\"two words\"").getOrThrow(), ["cc", "-DNAME=two words"])
+    @Expect(splitWindows("cc \"open").isNone())
+    @Expect(splitWindows("cc\0").isNone())
 }
 
 @Test

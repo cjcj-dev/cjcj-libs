@@ -22,7 +22,7 @@ public class TargetVariables {
 
     public prop isCross: Bool {
         get() {
-            target.arch != host.arch || target.os != host.os || target.env != host.env
+            !target.isEquivalent(host)
         }
     }
 

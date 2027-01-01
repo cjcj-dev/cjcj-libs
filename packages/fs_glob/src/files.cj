@@ -79,10 +79,11 @@ public func copyIfChanged(source: Path, to!: Path): Bool {
 /**
  * Copies every file under `root` matching `pattern` into `to`, keeping relative
  * paths, and returns the destination paths. Unchanged files are left alone.
+ * Missing paths do not match. Other traversal errors are reported before copying.
  */
 public func stageFiles(root: Path, pattern: String, to!: Path): Array<Path> {
     let staged = ArrayList<Path>()
-    for (relative in globRelative(root, pattern)) {
+    for (relative in globRelative(root, pattern, strict: true)) {
         let destination = to.join(relative)
         copyIfChanged(root.join(relative), to: destination)
         staged.add(destination)

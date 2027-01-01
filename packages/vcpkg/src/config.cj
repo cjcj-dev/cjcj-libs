@@ -166,18 +166,19 @@ public class Config {
         if (let Some(name) <- nonEmpty("VCPKG_TARGET_TRIPLET")) {
             return [name]
         }
-        let target = env.effectiveTarget()
-        let fallback = nonEmpty("VCPKG_DEFAULT_TRIPLET")
-        let isNative = match (env.get("HOST")) {
-            case Some(host) => TargetInfo(host).isEquivalent(TargetInfo(target))
-            case None => true
+        let target = TargetInfo(env.effectiveTarget())
+        if ((target.arch == "x86_64" || target.arch == "aarch64") && target.pointerWidth == 32) {
+            throw VcpkgException("no default triplet for `${target.triple}`; set VCPKG_TARGET_TRIPLET explicitly")
         }
-        if (let Some(name) <- fallback && isNative) {
+        let fallback = nonEmpty("VCPKG_DEFAULT_TRIPLET")
+        let host = TargetInfo(env.get("HOST") ?? target.triple)
+        if (let Some(name) <- fallback && target.isEquivalent(host)) {
             return [name]
         }
-        let base = baseTriplet(target)
-        // While cross compiling the default triplet counts only if it describes the target.
-        if (let Some(name) <- fallback && (name == base || name.startsWith(base + "-"))) {
+        let base = baseTriplet(target.triple)
+        // A shared arch/OS prefix cannot distinguish a host default for another ABI.
+        if (let Some(name) <- fallback && (host.arch != target.arch || host.os != target.os) &&
+            (name == base || name.startsWith(base + "-"))) {
             return [name]
         }
         tripletVariants(base, preference)

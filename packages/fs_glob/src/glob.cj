@@ -122,49 +122,74 @@ public func globMatches(pattern: String, path: String): Bool {
     false
 }
 
-func globRelative(root: Path, pattern: String): Array<String> {
+func globRelative(root: Path, pattern: String, strict!: Bool = false): Array<String> {
     let alternatives = expandBraces(pattern) |> map {p: String => splitPattern(p)} |> collectArray
     let found = ArrayList<String>()
-    if (exists(root)) {
-        walk(root, Array<String>(), alternatives, found)
-    }
+    walk(root, Array<String>(), alternatives, found, strict)
     let result = found.toArray()
     sort(result)
     result
 }
 
-private func walk(dir: Path, prefix: Array<String>, patterns: Array<Array<String>>, found: ArrayList<String>): Unit {
-    // A directory that cannot be read, or that vanished during the walk, contributes nothing.
+private func walk(dir: Path, prefix: Array<String>, patterns: Array<Array<String>>, found: ArrayList<String>,
+    strict: Bool): Unit {
     let entries = try {
         Directory.readFrom(dir)
-    } catch (_: FSException) {
+    } catch (e: FSException) {
+        if (strict && !confirmedMissing(dir)) {
+            throw e
+        }
         return
     }
     for (entry in entries) {
         let name = entry.name
         let components = Array<String>(prefix.size + 1, {i: Int64 => if (i < prefix.size) { prefix[i] } else { name }})
-        if (entry.isDirectory() && !entry.isSymbolicLink()) {
-            if (patterns |> any {p: Array<String> => canDescend(p, components)}) {
-                walk(dir.join(name), components, patterns, found)
+        try {
+            let link = entry.isSymbolicLink()
+            if (link || !entry.isDirectory()) {
+                let matches = patterns |> any {p: Array<String> => matchComponents(p, 0, components, 0)}
+                if (matches && (!link || !FileInfo(canonicalize(entry.path)).isDirectory())) {
+                    found.add(String.join(components, delimiter: "/"))
+                }
+                continue
             }
-        } else if (patterns |> any {p: Array<String> => matchComponents(p, 0, components, 0)}) {
-            if (!linksToNonFile(entry)) {
-                found.add(String.join(components, delimiter: "/"))
+        } catch (e: FSException) {
+            if (strict && !confirmedMissing(entry.path)) {
+                throw e
             }
+            continue
+        }
+        if (patterns |> any {p: Array<String> => canDescend(p, components)}) {
+            walk(dir.join(name), components, patterns, found, strict)
         }
     }
 }
 
-/** True for links to directories and for dangling links. */
-private func linksToNonFile(entry: FileInfo): Bool {
-    if (!entry.isSymbolicLink()) {
-        return false
+// FSException has no errno and exists() also returns false on access errors.
+// On failure only, confirm absence by listing the nearest accessible parent.
+private func confirmedMissing(path: Path): Bool {
+    var current = path
+    let links = HashSet<Path>()
+    while (!current.isEmpty()) {
+        let parent = current.parent
+        let dir = if (parent.isEmpty()) { Path(".") } else { parent }
+        let name = current.fileName
+        if (exists(current)) {
+            if (!FileInfo(current).isSymbolicLink() || !links.add(canonicalize(dir).join(name))) {
+                return false
+            }
+            let target = SymbolicLink.readFrom(current)
+            current = if (target.isAbsolute()) { target } else { dir.join(target) }
+        } else if (exists(dir)) {
+            let entries = Directory.readFrom(canonicalize(dir))
+            return !(entries |> any {entry: FileInfo => entry.name == name})
+        } else if (dir == current) {
+            return false
+        } else {
+            current = dir
+        }
     }
-    try {
-        FileInfo(canonicalize(entry.path)).isDirectory()
-    } catch (_: Exception) {
-        true
-    }
+    false
 }
 
 // Prunes directories that cannot contain a match, so that a pattern rooted in `src` never scans `target`.

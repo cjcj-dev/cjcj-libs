@@ -11,7 +11,7 @@ private const ARCHIVE_CHUNK: Int64 = 100
 /** Creates `library` from `objects` unless the recorded `key` shows it is current. */
 func writeArchive(archiver: Path, library: Path, objects: Array<Path>, key: UInt64, apple: Bool): Unit {
     let record = Path(library.toString() + ".key")
-    let expected = Fnv.hex(Fnv.update(key, archiver.toString()))
+    let expected = Fnv.hex(toolKey(key, archiver))
     if (exists(library) && exists(record) && File.readFrom(record) == expected.toArray()) {
         return
     }
