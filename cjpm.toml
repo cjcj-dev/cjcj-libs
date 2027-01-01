@@ -1,0 +1,28 @@
+[workspace]
+  members = [
+    "packages/build_env",
+    "packages/fs_glob",
+    "packages/cc",
+    "packages/cmake",
+    "packages/pkg_config"
+  ]
+  build-members = [
+    "packages/build_env",
+    "packages/fs_glob",
+    "packages/cc",
+    "packages/cmake",
+    "packages/pkg_config"
+  ]
+  test-members = [
+    "packages/build_env",
+    "packages/fs_glob",
+    "packages/cc",
+    "packages/cmake",
+    "packages/pkg_config"
+  ]
+  compile-option = ""
+  override-compile-option = ""
+  link-option = ""
+  target-dir = ""
+
+[dependencies]

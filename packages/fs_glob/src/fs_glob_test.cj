@@ -1,0 +1,119 @@
+package fs_glob
+
+import std.collection.*
+import std.env.{getTempDirectory}
+import std.fs.*
+import std.unittest.*
+import std.unittest.testmacro.*
+
+private func read(path: Path): String {
+    String.fromUtf8(File.readFrom(path))
+}
+
+@Test
+class GlobMatchTest {
+    @TestCase[row in [
+        ("src/*.c", "src/a.c", true),
+        ("src/*.c", "src/sub/a.c", false),
+        ("src/**/*.c", "src/a.c", true),
+        ("src/**/*.c", "src/x/y/a.c", true),
+        ("**", "a/b", true),
+        ("**/b/**/c", "a/b/c", true),
+        ("a?c", "abc", true),
+        ("a?c", "a中c", true),
+        ("a?c", "ac", false),
+        ("[a-c]1", "b1", true),
+        ("[!a-c]1", "b1", false),
+        ("[]]", "]", true),
+        ("*.{c,cc,cpp}", "x.cc", true),
+        ("{src,lib}/{a,b{1,2}}.c", "lib/b2.c", true),
+        ("{src,lib}/{a,b{1,2}}.c", "lib/b.c", false),
+        ("*a*b*", "xxaxxbxx", true),
+        ("./src/a.c", "src/a.c", true)
+    ]]
+    func matches(row: (String, String, Bool)): Unit {
+        @Expect(globMatches(row[0], row[1]), row[2])
+    }
+
+    @TestCase
+    func rejectsMalformedPatterns(): Unit {
+        for (pattern in ["", "/abs/*.c", "../*.c", "a**b", "[ab", "{a,b", "a}"]) {
+            @ExpectThrows[GlobException](globMatches(pattern, "x"))
+        }
+    }
+}
+
+@Test
+class FilesTest {
+    private var root = Path(".")
+
+    @BeforeEach
+    func setUp(): Unit {
+        root = canonicalize(Directory.createTemp(getTempDirectory()))
+        for (name in ["src/b.c", "src/a.c", "src/a.h", "src/deep/er/c.c", "other/d.c"]) {
+            atomicWrite(root.join(name), name)
+        }
+    }
+
+    @AfterEach
+    func tearDown(): Unit {
+        remove(root, recursive: true)
+    }
+
+    @TestCase
+    func listsFilesInOrder(): Unit {
+        @Expect(glob(root, "src/**/*.c"), ["src/a.c", "src/b.c", "src/deep/er/c.c"] |>
+            map {p: String => root.join(p)} |> collectArray)
+        @Expect(glob(root, "src/*").size, 3)
+        @Expect(glob(root, "{src,src}/a.c").size, 1)
+        @Expect(glob(root.join("missing"), "*").size, 0)
+    }
+
+    @TestCase
+    func doesNotFollowDirectoryLinks(): Unit {
+        SymbolicLink.create(root.join("src/loop"), to: root.join("src"))
+        SymbolicLink.create(root.join("src/link.c"), to: root.join("other/d.c"))
+        @Expect(glob(root, "src/**/*.c").size, 4)
+        @Expect(glob(root, "src/loop").size, 0)
+    }
+
+    @TestCase
+    func writesAtomically(): Unit {
+        let path = root.join("new/dir/file.txt")
+        atomicWrite(path, "one")
+        atomicWrite(path, "two")
+        @Expect(read(path), "two")
+        @Expect(Directory.readFrom(path.parent).size, 1)
+        @Expect(writeIfChanged(path, "two"), false)
+        @Expect(writeIfChanged(path, "three"), true)
+        @Expect(read(path), "three")
+    }
+
+    @TestCase
+    func copiesOnlyWhenContentDiffers(): Unit {
+        let source = root.join("src/a.c")
+        let copy = root.join("out/a.c")
+        FileInfo(source).setExecutable(true)
+        @Expect(copyIfChanged(source, to: copy), true)
+        @Expect(FileInfo(copy).canExecute(), true)
+        @Expect(copyIfChanged(source, to: copy), false)
+        File.writeTo(source, "changed".toArray())
+        @Expect(copyIfChanged(source, to: copy), true)
+        @Expect(read(copy), "changed")
+        @ExpectThrows[FSException](copyIfChanged(root.join("none"), to: copy))
+    }
+
+    @TestCase
+    func stagesWithRelativePaths(): Unit {
+        let staged = stageFiles(root.join("src"), "**/*.c", to: root.join("stage"))
+        @Expect(staged, ["a.c", "b.c", "deep/er/c.c"] |> map {p: String => root.join("stage").join(p)} |> collectArray)
+        @Expect(read(staged[2]), "src/deep/er/c.c")
+    }
+
+    @TestCase
+    func ensuresDirectories(): Unit {
+        @Expect(exists(ensureDir(root.join("x/y/z"))), true)
+        ensureDir(root.join("x/y/z"))
+        @ExpectThrows[FSException](ensureDir(root.join("src/a.c")))
+    }
+}

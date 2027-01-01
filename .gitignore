@@ -1,0 +1,7 @@
+target/
+build-script-cache/
+cjpm.lock
+*.cjo
+*.cjao
+*.o
+*.a

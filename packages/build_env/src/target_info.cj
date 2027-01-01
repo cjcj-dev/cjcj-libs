@@ -1,0 +1,132 @@
+package build_env
+
+/** Target properties derived from a triple, using the `CJPM_CFG_TARGET_*` vocabulary. */
+public struct TargetInfo {
+    public let triple: String
+    /** `x86_64`, `aarch64`, `x86`, `arm`, `wasm32`, or the raw architecture when unknown. */
+    public let arch: String
+    /** `linux`, `macos`, `ios`, `windows`, `android`, `ohos`, `wasi` or `none`. */
+    public let os: String
+    /** `gnu`, `musl`, `msvc`, `mingw`, `sim` or an empty string. */
+    public let env: String
+
+    public init(triple: String) {
+        let parts = triple.split("-")
+        let tail = if (parts.size > 1) {
+            parts[1..]
+        } else {
+            Array<String>()
+        }
+        let detectedOs = detectOs(tail)
+        this.triple = triple
+        this.arch = normalizeArch(parts[0])
+        this.os = detectedOs
+        this.env = detectEnv(tail, detectedOs)
+    }
+
+    public prop family: String {
+        get() {
+            match (os) {
+                case "windows" => "windows"
+                case "wasi" => "wasm"
+                case "none" => if (arch == "wasm32") {
+                    "wasm"
+                } else {
+                    ""
+                }
+                case _ => "unix"
+            }
+        }
+    }
+
+    public prop pointerWidth: Int64 {
+        get() {
+            match (arch) {
+                case "x86" | "arm" | "wasm32" => 32
+                case _ => 64
+            }
+        }
+    }
+
+    public prop isApple: Bool {
+        get() {
+            os == "macos" || os == "ios"
+        }
+    }
+
+    /** API level or OS version appended to the OS component, such as `31` in `android31`. */
+    public prop osVersion: ?String {
+        get() {
+            for (part in triple.split("-")) {
+                for (prefix in ["androideabi", "android", "macosx", "macos", "darwin", "ios"]) {
+                    if (part.startsWith(prefix)) {
+                        return if (part.size == prefix.size) {
+                            None
+                        } else {
+                            Some(part[prefix.size..])
+                        }
+                    }
+                }
+            }
+            None
+        }
+    }
+}
+
+private func normalizeArch(raw: String): String {
+    match (raw) {
+        case "arm64" | "arm64e" | "aarch64" => "aarch64"
+        case "amd64" | "x86_64" | "x86_64h" => "x86_64"
+        case "i386" | "i486" | "i586" | "i686" | "x86" => "x86"
+        case _ => if (raw.startsWith("arm") || raw.startsWith("thumb")) {
+            "arm"
+        } else {
+            raw
+        }
+    }
+}
+
+// `linux` comes last: Android and OpenHarmony triples contain it too.
+private let OS_PREFIXES: Array<(String, String)> = [
+    ("android", "android"),
+    ("ohos", "ohos"),
+    ("ios", "ios"),
+    ("darwin", "macos"),
+    ("macos", "macos"),
+    ("mingw", "windows"),
+    ("windows", "windows"),
+    ("wasi", "wasi"),
+    ("linux", "linux")
+]
+
+private func detectOs(parts: Array<String>): String {
+    for ((prefix, name) in OS_PREFIXES) {
+        for (part in parts) {
+            if (part.startsWith(prefix)) {
+                return name
+            }
+        }
+    }
+    "none"
+}
+
+private func detectEnv(parts: Array<String>, os: String): String {
+    for (part in parts) {
+        if (part.startsWith("msvc")) {
+            return "msvc"
+        }
+        if (part.startsWith("mingw") || (os == "windows" && part.startsWith("gnu"))) {
+            return "mingw"
+        }
+        if (part.startsWith("musl")) {
+            return "musl"
+        }
+        if (part.startsWith("gnu")) {
+            return "gnu"
+        }
+        if (part == "simulator" || part == "sim") {
+            return "sim"
+        }
+    }
+    ""
+}

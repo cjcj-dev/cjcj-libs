@@ -1,0 +1,10 @@
+cjcj-libs is licensed under either of
+
+  * Apache License, Version 2.0 (LICENSE-APACHE or
+    http://www.apache.org/licenses/LICENSE-2.0)
+  * MIT license (LICENSE-MIT or http://opensource.org/licenses/MIT)
+
+at your option.
+
+The packages `cc`, `cmake` and `pkg_config` are ports of the Rust crates cc-rs,
+cmake-rs and pkg-config-rs, which are distributed under the same terms.
