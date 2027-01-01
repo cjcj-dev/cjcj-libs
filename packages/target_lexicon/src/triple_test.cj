@@ -105,3 +105,62 @@ func malformedTriples() {
         @Expect(parse(bad).isNone())
     }
 }
+
+@Test
+func supportedTargets() {
+    for ((text, components, width, exe, dylib, archive) in [
+        ("x86_64-unknown-linux-gnu", "x86_64 unknown linux gnu", 64, "a", "liba.so", "liba.a"),
+        ("x86_64-unknown-linux-musl", "x86_64 unknown linux musl", 64, "a", "liba.so", "liba.a"),
+        ("riscv64gc-unknown-linux-gnu", "riscv64 unknown linux gnu", 64, "a", "liba.so", "liba.a"),
+        ("i686-w64-mingw32", "x86 w64 windows mingw", 32, "a.exe", "a.dll", "liba.a"),
+        ("x86_64-pc-windows-msvc", "x86_64 pc windows msvc", 64, "a.exe", "a.dll", "a.lib"),
+        ("x86_64-pc-windows-gnu", "x86_64 pc windows gnu", 64, "a.exe", "a.dll", "liba.a"),
+        ("aarch64-apple-darwin", "aarch64 apple darwin unknown", 64, "a", "liba.dylib", "liba.a"),
+        ("arm64-apple-macos14.0", "arm64 apple darwin unknown", 64, "a", "liba.dylib", "liba.a"),
+        ("aarch64-apple-ios", "aarch64 apple ios unknown", 64, "a", "liba.dylib", "liba.a"),
+        ("aarch64-linux-android31", "aarch64 unknown linux android", 64, "a", "liba.so", "liba.a"),
+        ("aarch64-unknown-android31", "aarch64 unknown linux android", 64, "a", "liba.so", "liba.a"),
+        ("aarch64-linux-ohos", "aarch64 unknown linux ohos", 64, "a", "liba.so", "liba.a"),
+        ("thumbv7em-none-eabihf", "arm unknown none eabihf", 32, "a", "liba.so", "liba.a"),
+        ("arm-none-eabi", "arm unknown none eabi", 32, "a", "liba.so", "liba.a"),
+        ("riscv32imafc-unknown-none-elf", "riscv32 unknown none unknown", 32, "a", "liba.so", "liba.a"),
+        ("wasm32-wasip1", "wasm32 unknown wasi unknown", 32, "a.wasm", "a.wasm", "liba.a"),
+        ("wasm32-wasip2", "wasm32 unknown wasip2 unknown", 32, "a.wasm", "a.wasm", "liba.a"),
+        ("wasm32-wasip3", "wasm32 unknown wasip3 unknown", 32, "a.wasm", "a.wasm", "liba.a"),
+        ("wasm32-unknown-js", "wasm32 unknown js unknown", 32, "a.wasm", "a.wasm", "liba.a"),
+        ("wasm32-unknown-unknown", "wasm32 unknown unknown unknown", 32, "a.wasm", "a.wasm", "liba.a")
+    ]) {
+        let t = parse(text).getOrThrow()
+        @Expect(t.toString(), text)
+        @Expect("${t.arch} ${t.vendor} ${t.os} ${t.environment}", components)
+        @Expect(t.pointerWidth(), width)
+        @Expect(t.endianness(), Endianness.Little)
+        @Expect(t.exeName("a"), exe)
+        @Expect(t.dylibName("a"), dylib)
+        @Expect(t.staticlibName("a"), archive)
+    }
+    for (text in ["s390x-unknown-linux-gnu", "mips-unknown-linux-gnu", "powerpc64-unknown-linux-gnu"]) {
+        @Expect(parse(text).getOrThrow().endianness(), Endianness.Big)
+    }
+    for (text in ["riscv64GC-unknown-linux-gnu", "aarch64-unknown-android3x", "riscv128-unknown-linux-gnu"]) {
+        @Expect(parse(text).isNone())
+    }
+}
+
+@Test
+func hostAndEnvironment() {
+    let host = Triple.host()
+    @Expect(parse(host.toString()).getOrThrow().arch, host.arch)
+    @Expect(Triple.fromVariables({_: String => None}).isNone())
+    let fallback = {name: String => if (name == "TARGET") { Some("aarch64-linux-ohos") } else { Some("") }}
+    @Expect(Triple.fromVariables(fallback).getOrThrow().environment, Environment.Ohos)
+    let explicit = {name: String => if (name == "TARGET") { Some("x86_64-w64-mingw32") } else { Some("wasm32-wasip1") }}
+    @Expect(Triple.fromVariables(explicit).getOrThrow().arch, Arch.Wasm32)
+    @Expect(Triple.fromVariables({_: String => Some("nonsense")}).isNone())
+}
+
+@When[os == "Linux" && arch == "x86_64" && env == "gnu"]
+@Test
+func hostOnLinux() {
+    @Expect(Triple.host().toString(), "x86_64-unknown-linux-gnu")
+}

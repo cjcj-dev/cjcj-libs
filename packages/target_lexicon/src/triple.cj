@@ -1,5 +1,7 @@
 package target_lexicon
 
+import std.env.getVariable
+
 private func architecture(s: String): ?Arch {
     match (s) {
         case "amd64" => Arch.X86_64
@@ -10,8 +12,29 @@ private func architecture(s: String): ?Arch {
         case "riscv32i" | "riscv32im" | "riscv32imc" | "riscv32imac" => Arch.Riscv32
         case "x86_64h" => Arch.X86_64
         case "arm64e" => Arch.Arm64
-        case _ => Arch.lookup(s)
+        case "armv6l" | "armv7l" | "armv7k" | "armv7r" | "armv8r" => Arch.Arm
+        case _ =>
+            if (hasExtensions(s, "riscv64")) {
+                return Arch.Riscv64
+            }
+            if (hasExtensions(s, "riscv32")) {
+                return Arch.Riscv32
+            }
+            Arch.lookup(s)
     }
+}
+
+// RISC-V names append the ISA extensions, as in `riscv64gc` and `riscv32imafc`.
+private func hasExtensions(s: String, prefix: String): Bool {
+    if (!s.startsWith(prefix)) {
+        return false
+    }
+    for (c in s[prefix.size..].toRuneArray()) {
+        if (!(c >= r'a' && c <= r'z') && !(c >= r'0' && c <= r'9')) {
+            return false
+        }
+    }
+    return true
 }
 
 private func hasVersion(s: String, prefix: String): Bool {
@@ -40,6 +63,9 @@ private func system(s: String): ?OperatingSystem {
         case "wasip1" => OperatingSystem.Wasi
         case "ohos" | "android" => OperatingSystem.Linux
         case _ =>
+            if (hasVersion(s, "android") || hasVersion(s, "androideabi")) {
+                return OperatingSystem.Linux
+            }
             if (hasVersion(s, "macosx") || hasVersion(s, "macos")) {
                 return OperatingSystem.Darwin
             }
@@ -129,8 +155,11 @@ public struct Triple <: ToString {
         var env = match (token) {
             case "mingw32" => Environment.Mingw
             case "ohos" => Environment.Ohos
-            case "android" => Environment.Android
-            case _ => Environment.Unknown
+            case _ => if (hasVersion(token, "android") || hasVersion(token, "androideabi")) {
+                Environment.Android
+            } else {
+                Environment.Unknown
+            }
         }
         if (index < parts.size && env == Environment.Unknown) {
             if (let Some(e) <- abi(parts[index])) {
@@ -151,6 +180,33 @@ public struct Triple <: ToString {
 
     public func toString(): String {
         spelling
+    }
+
+    /** Triple of the machine this package was compiled for; for a build script, the host. */
+    public static func host(): Triple {
+        parse("${HOST_ARCH}-${HOST_PLATFORM}").getOrThrow()
+    }
+
+    /** Target of the running build script; `None` if it is unset or not a known triple. */
+    public static func fromEnv(): ?Triple {
+        fromVariables({name: String => getVariable(name)})
+    }
+
+    static func fromVariables(lookup: (String) -> ?String): ?Triple {
+        for (name in ["CJPM_TARGET", "TARGET"]) {
+            match (lookup(name)) {
+                case Some(text) where !text.isEmpty() => return parse(text)
+                case _ => ()
+            }
+        }
+        return None
+    }
+
+    public func endianness(): Endianness {
+        match (arch) {
+            case ArmEB | Powerpc | Powerpc64 | S390x | Mips | Mips64 | Sparc | Sparc64 | Bpfeb => Endianness.Big
+            case _ => Endianness.Little
+        }
     }
 
     public func pointerWidth(): Int64 {
@@ -215,6 +271,26 @@ public struct Triple <: ToString {
             return ".wasm"
         }
         return ".so"
+    }
+
+    public func staticlibPrefix(): String {
+        if (isWindows() && environment == Environment.Msvc) {
+            ""
+        } else {
+            "lib"
+        }
+    }
+
+    public func exeName(stem: String): String {
+        stem + exeSuffix()
+    }
+
+    public func dylibName(stem: String): String {
+        dylibPrefix() + stem + dylibSuffix()
+    }
+
+    public func staticlibName(stem: String): String {
+        staticlibPrefix() + stem + staticlibSuffix()
     }
 
     public func staticlibSuffix(): String {

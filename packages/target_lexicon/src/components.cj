@@ -280,3 +280,19 @@ public enum BinaryFormat <: ToString & Equatable<BinaryFormat> {
         return None
     }
 }
+
+public enum Endianness <: ToString & Equatable<Endianness> {
+    | Little
+    | Big
+
+    public func toString(): String {
+        match (this) {
+            case Little => "little"
+            case Big => "big"
+        }
+    }
+
+    public operator func ==(other: Endianness): Bool {
+        toString() == other.toString()
+    }
+}
