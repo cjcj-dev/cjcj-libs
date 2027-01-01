@@ -61,3 +61,18 @@ func adjacentSpecialCharacters() {
         }
     }
 }
+
+@Test
+func commentsOption() {
+    @Expect(split("a #b 'c d'").getOrThrow(), ["a"])
+    @Expect(split("a #b 'c d'", comments: false).getOrThrow(), ["a", "#b", "c d"])
+    @Expect(split("a # 'open", comments: false).isNone())
+}
+
+@Test
+func joinsWindowsArguments() {
+    @Expect(joinWindows(["/c", "a b", "", "x\\", "c d\\", "q\"t"]), "/c \"a b\" \"\" x\\ \"c d\\\\\" \"q\\\"t\"")
+    @Expect(joinWindows([]), "")
+    let nul = @AssertThrows(joinWindows(["ok", "a\0b"]))
+    @Expect(nul is IllegalArgumentException)
+}

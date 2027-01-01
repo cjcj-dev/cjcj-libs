@@ -4,7 +4,8 @@ import std.collection.ArrayList
 
 // A quoted empty word and a backslash-newline both contribute zero characters.
 // Only the former starts a word.
-public func split(line: String): ?Array<String> {
+// With `comments: false` an unquoted `#` is an ordinary character.
+public func split(line: String, comments!: Bool = true): ?Array<String> {
     if (line.contains("\0")) {
         return None
     }
@@ -38,7 +39,7 @@ public func split(line: String): ?Array<String> {
             word.append(c)
         } else if (c == r'\'' || c == r'"') {
             delimiter = c
-        } else if (c == r'#' && !started) {
+        } else if (comments && c == r'#' && !started) {
             while (i < input.size && input[i] != r'\n') {
                 i++
             }
@@ -130,4 +131,13 @@ public func quoteWindows(arg: String): String {
     }
     word.append(r'"')
     return word.toString()
+}
+
+// Join the arguments that follow the program name; argv[0] has other quoting rules.
+public func joinWindows(args: Array<String>): String {
+    let words = ArrayList<String>()
+    for (arg in args) {
+        words.add(quoteWindows(arg))
+    }
+    return String.join(words.toArray(), delimiter: " ")
 }
