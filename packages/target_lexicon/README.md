@@ -23,3 +23,5 @@ and OHOS use Linux with a distinct environment. `pointerWidth()` returns bits.
 archives use `.a` and MSVC libraries use `.lib`. Wasm module names use `.wasm`.
 `cangjieTargetDir()` names the SDK subdirectory, such as `linux_x86_64_cjnative`,
 `linux_ohos_aarch64_cjnative` or `wasm32_wasip3_cjnative`.
+
+`Triple.host()` returns the host, and `Triple.fromEnv()` reads `CJPM_TARGET` or `TARGET`. `endianness()` returns the byte order; `exeName`, `dylibName` and `staticlibName` build file names.

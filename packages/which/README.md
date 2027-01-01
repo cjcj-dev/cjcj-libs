@@ -20,3 +20,5 @@ Windows follows `PATHEXT` in order within each directory and defaults to
 PATH entries are skipped. Linux and Apple hosts call POSIX `access` with
 `X_OK` to check caller permissions. The SDK's
 `FileInfo.canExecute` fallback on other hosts checks the owner execute bit.
+
+`whichIn(name, path, cwd)` and `whichAllIn` resolve relative names and relative `PATH` entries from `cwd`.

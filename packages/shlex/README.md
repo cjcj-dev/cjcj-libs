@@ -19,3 +19,5 @@ Pass argument arrays directly to process APIs that accept them. Use `tryJoin`
 when a POSIX shell command string is required. `quoteWindows` encodes one
 non-program argument for `CommandLineToArgvW`. It does not escape commands
 for `cmd.exe` or PowerShell.
+
+`split(line, comments: false)` treats `#` as an ordinary character. `joinWindows(args)` joins the arguments that follow the program name.
