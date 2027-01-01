@@ -264,4 +264,59 @@ class CommandTest {
     func quotesArgumentsForDisplay(): Unit {
         @Expect(describeCommand("cc", ["-DX=\"a b\"", "-c", ""]), "cc \"-DX=\\\"a b\\\"\" -c \"\"")
     }
+
+    @TestCase
+    func prefersTheExplicitTargetAndToolVariables(): Unit {
+        let variables = HashMap<String, String>([("TARGET", "x86_64-unknown-linux-gnu"), ("CJC", "/opt/cjc")])
+        let env = BuildEnv(variables)
+        @Expect(env.cjpmTarget(), None<String>)
+        @Expect(env.effectiveTarget(), "x86_64-unknown-linux-gnu")
+        @Expect(env.cjcPath(), Path("/opt/cjc"))
+        @Expect(env.cjpmPath(), None<Path>)
+        @Expect(env.targetEndian(), "little")
+        variables["CJPM_TARGET"] = "s390x-unknown-linux-gnu"
+        variables["CJPM_CJC"] = "/sdk/cjc"
+        variables["CJPM"] = "/sdk/cjpm"
+        @Expect(env.effectiveTarget(), "s390x-unknown-linux-gnu")
+        @Expect(env.cjcPath(), Path("/sdk/cjc"))
+        @Expect(env.cjpmPath(), Some(Path("/sdk/cjpm")))
+        @Expect(env.targetEndian(), "big")
+        variables["CJPM_CFG_TARGET_ENDIAN"] = "little"
+        @Expect(env.targetEndian(), "little")
+    }
+
+    @TestCase
+    func reportsTheMissingCompilerByItsContractName(): Unit {
+        let missing = @AssertThrows(BuildEnv(HashMap<String, String>()).cjcPath())
+        @Expect(missing.message.contains("CJPM_CJC"))
+    }
+
+    @TestCase
+    func derivesPointerWidthAndEndianness(): Unit {
+        for ((triple, width, endian) in [
+            ("x86_64-unknown-linux-gnu", 64, "little"),
+            ("x86_64-unknown-linux-gnux32", 32, "little"),
+            ("i686-w64-mingw32", 32, "little"),
+            ("armeb-none-eabi", 32, "big"),
+            ("aarch64_be-unknown-linux-gnu", 64, "big"),
+            ("riscv32imac-unknown-none-elf", 32, "little"),
+            ("riscv64gc-unknown-linux-gnu", 64, "little"),
+            ("mips-unknown-linux-gnu", 32, "big"),
+            ("mips64el-unknown-linux-gnuabi64", 64, "little"),
+            ("powerpc-unknown-linux-gnu", 32, "big"),
+            ("powerpc64le-unknown-linux-gnu", 64, "little"),
+            ("wasm32-wasip1", 32, "little")
+        ]) {
+            let info = TargetInfo(triple)
+            @Expect((triple, info.pointerWidth) == (triple, width))
+            @Expect((triple, info.endian) == (triple, endian))
+        }
+    }
+
+    @TestCase
+    func comparesTriplesWithoutVendorOrVersion(): Unit {
+        @Expect(TargetInfo("x86_64-linux-gnu").isEquivalent(TargetInfo("x86_64-unknown-linux-gnu")))
+        @Expect(TargetInfo("arm64-apple-macosx14").isEquivalent(TargetInfo("aarch64-apple-darwin")))
+        @Expect(!TargetInfo("x86_64-unknown-linux-musl").isEquivalent(TargetInfo("x86_64-unknown-linux-gnu")))
+    }
 }

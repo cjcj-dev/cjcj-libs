@@ -100,9 +100,12 @@ public class Directives {
     }
 
     /** Short spelling for consumers that expect cj-cfg instead of cjpm's cjc-cfg. */
-    public func cjCfg(key: String): Unit {
+    public func cjCfg(key: String, value!: ?String = None): Unit {
         checkKey("cj-cfg", key)
-        emit("cj-cfg", key)
+        match (value) {
+            case Some(v) => emit("cj-cfg", "${key}=${v}")
+            case None => emit("cj-cfg", key)
+        }
     }
 
     public func cjcCfg(key: String, value!: ?String = None): Unit {

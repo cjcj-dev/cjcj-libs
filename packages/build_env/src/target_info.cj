@@ -41,11 +41,41 @@ public struct TargetInfo {
 
     public prop pointerWidth: Int64 {
         get() {
+            // x32 and ILP32 use 32-bit pointers on a 64-bit architecture.
+            if (triple.endsWith("x32") || triple.endsWith("ilp32")) {
+                return 32
+            }
             match (arch) {
-                case "x86" | "arm" | "wasm32" => 32
-                case _ => 64
+                case "x86" | "arm" | "wasm32" | "powerpc" | "powerpcle" | "sparc" | "m68k" | "loongarch32" => 32
+                case _ => if (arch.startsWith("riscv32") || (arch.startsWith("mips") && !arch.contains("64"))) {
+                    32
+                } else {
+                    64
+                }
             }
         }
+    }
+
+    /** `little` or `big`. */
+    public prop endian: String {
+        get() {
+            let raw = triple.split("-")[0]
+            let big = match (raw) {
+                case "s390x" | "m68k" | "sparc" | "sparc64" | "sparcv9" | "powerpc" | "powerpc64" | "aarch64_be" => true
+                case _ => raw.startsWith("armeb") || raw.startsWith("thumbeb") || raw.startsWith("armv7eb") ||
+                    (raw.startsWith("mips") && !raw.contains("el")) || (raw.startsWith("riscv") && raw.endsWith("be"))
+            }
+            if (big) {
+                "big"
+            } else {
+                "little"
+            }
+        }
+    }
+
+    /** Whether both triples name the same architecture, OS and ABI, ignoring vendor and OS version. */
+    public func isEquivalent(other: TargetInfo): Bool {
+        arch == other.arch && os == other.os && env == other.env
     }
 
     public prop isApple: Bool {

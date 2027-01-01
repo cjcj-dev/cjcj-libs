@@ -89,3 +89,19 @@ public func isWindows(): Bool {
 public func dep(links: String, key: String): ?String {
     BuildEnv.current.dep(links, key)
 }
+
+public func cjpmTarget(): ?String {
+    BuildEnv.current.cjpmTarget()
+}
+
+public func effectiveTarget(): String {
+    BuildEnv.current.effectiveTarget()
+}
+
+public func cjpmPath(): ?Path {
+    BuildEnv.current.cjpmPath()
+}
+
+public func targetEndian(): String {
+    BuildEnv.current.targetEndian()
+}

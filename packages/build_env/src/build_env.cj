@@ -62,6 +62,16 @@ public class BuildEnv {
         require("TARGET")
     }
 
+    /** Target that `cjpm build --target` names, when the variable is present. */
+    public func cjpmTarget(): ?String {
+        nonEmpty("CJPM_TARGET")
+    }
+
+    /** `CJPM_TARGET` if it is set, otherwise `TARGET`. */
+    public func effectiveTarget(): String {
+        cjpmTarget() ?? target()
+    }
+
     public func host(): String {
         require("HOST")
     }
@@ -113,7 +123,15 @@ public class BuildEnv {
     }
 
     public func cjcPath(): Path {
-        Path(require("CJPM_CJC"))
+        Path(nonEmpty("CJPM_CJC") ?? nonEmpty("CJC") ?? require("CJPM_CJC"))
+    }
+
+    /** The running cjpm, when `CJPM` is set. */
+    public func cjpmPath(): ?Path {
+        match (nonEmpty("CJPM")) {
+            case Some(v) => Path(v)
+            case None => None
+        }
     }
 
     /** Archiver selected by cjpm, if it knows one. */
@@ -143,6 +161,11 @@ public class BuildEnv {
 
     public func targetFamily(): String {
         require("CJPM_CFG_TARGET_FAMILY")
+    }
+
+    /** `little` or `big`; derived from the target triple unless `CJPM_CFG_TARGET_ENDIAN` is set. */
+    public func targetEndian(): String {
+        nonEmpty("CJPM_CFG_TARGET_ENDIAN") ?? TargetInfo(effectiveTarget()).endian
     }
 
     public func targetPointerWidth(): Int64 {
