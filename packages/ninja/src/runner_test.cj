@@ -79,4 +79,36 @@ class RunnerTest {
         @Expect(!exists(root.join("first")))
         @Expect(String.fromUtf8(File.readFrom(root.join("second"))).trimAscii(), "from-ninja")
     }
+
+    @TestCase
+    func buildsToolSpecificFlags(): Unit {
+        let (program, ninja) = runner(Tool.Ninja).program("ninja").buildFile("x.ninja").keepGoing(true).dryRun(true)
+            .args(["-v", "-d"]).target("all").command()
+        @Expect(program, "ninja")
+        @Expect(ninja, ["-j3", "-f", "x.ninja", "-k", "0", "-n", "-v", "-d", "all"])
+        let (_, make) = runner(Tool.Make).buildFile("x.mk").keepGoing(true).dryRun(true).command()
+        @Expect(make, ["-j3", "-f", "x.mk", "-k", "-n"])
+        let (_, nmake) = runner(Tool.NMake).buildFile("x.mak").keepGoing(true).dryRun(true).command()
+        @Expect(nmake, ["/F", "x.mak", "/K", "/N"])
+        let _ = @ExpectThrows[IllegalArgumentException](runner(Tool.Make).buildFile(""))
+    }
+
+    @TestCase
+    func dryRunLeavesNoOutput(): Unit {
+        let dir = root.join("sub")
+        Directory.create(dir)
+        File.writeTo(dir.join("other.mk"), "out:\n\ttouch out\n".toArray())
+        let make = runner(Tool.Make).dir(dir).buildFile("other.mk").target("out")
+        @Expect(make.dryRun(true).run().stdout.contains("touch out"))
+        @Expect(!exists(dir.join("out")))
+        make.dryRun(false).run()
+        @Expect(exists(dir.join("out")))
+    }
+
+    @TestCase
+    func namesTheCommandThatCannotStart(): Unit {
+        let error = @AssertThrows(runner(Tool.Ninja).program("/no/such/ninja").run())
+        @Expect(error is BuildException)
+        @Expect(error.message.contains("/no/such/ninja"))
+    }
 }
