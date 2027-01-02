@@ -1,5 +1,6 @@
 [workspace]
   members = [
+    "packages/syntaxcore",
     "packages/build_env",
     "packages/fs_glob",
     "packages/cc",
@@ -13,6 +14,7 @@
     "packages/ninja"
   ]
   build-members = [
+    "packages/syntaxcore",
     "packages/build_env",
     "packages/fs_glob",
     "packages/cc",
@@ -26,6 +28,7 @@
     "packages/ninja"
   ]
   test-members = [
+    "packages/syntaxcore",
     "packages/build_env",
     "packages/fs_glob",
     "packages/cc",
