@@ -10,9 +10,9 @@ internal func interopAnnotation(s: String): Bool {
 }
 
 extend ParserCore {
-    func foreignBlock(): Unit {
+    func foreignBlock(mods: DeclModifiers): Unit {
         if (!options.interop) { error("foreign declarations are disabled") }
         expect(K.FOREIGN)
-        members(K.FOREIGN)
+        members(K.FOREIGN, mods)
     }
 }

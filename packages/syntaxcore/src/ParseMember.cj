@@ -1,7 +1,7 @@
 package cjsyntax
 
 extend ParserCore {
-    func members(owner: K): Unit {
+    func members(owner: K, mods: DeclModifiers): Unit {
         start(S.MemberList)
         expect(K.LCURL)
         if (owner == K.ENUM) { enumCases() }
@@ -9,12 +9,19 @@ extend ParserCore {
             let before = cursor.index
             if (eat(K.SEMI)) { continue }
             let priorErrors = errors.size
-            declaration(scope: owner)
+            declaration(scope: owner, parent: mods)
             progress(before)
-            if (errors.size == priorErrors) { separator(K.RCURL) }
+            if (owner != K.FOREIGN && errors.size == priorErrors) { separator(K.RCURL) }
         }
         expect(K.RCURL)
         finish()
+    }
+
+    func checkMemberModifiers(marker: Int64, member: DeclModifiers, outer: DeclModifiers): Unit {
+        if (!options.compileCommon && !options.compilePlatform) { return }
+        if (!outer.has(K.SPECIFIC) && (member.has(K.SPECIFIC) || (member.has(K.COMMON) && !outer.has(K.COMMON)))) {
+            errorAt(events[marker].index, "multiplatform member does not match enclosing declaration")
+        }
     }
 
     func enumCases(): Unit {
@@ -53,9 +60,11 @@ extend ParserCore {
     }
 
     func specialMember(accessor: Bool): Unit {
-        start(if (accessor) { S.PropertyMember } else { S.PrimaryConstructor })
+        let m = start(if (accessor) { S.PropertyMember } else { S.PrimaryConstructor })
         if (!annotations()) {
-            modifiers()
+            let mods = DeclModifiers()
+            modifiers(mods)
+            checkModifiers(mods, K.SENTINEL, m)
             if (accessor && text() != "get" && text() != "set") { error("expected get or set") }
             name()
             if (accessor) { parameters(true); block() } else { signature(kind: K.IDENTIFIER) }

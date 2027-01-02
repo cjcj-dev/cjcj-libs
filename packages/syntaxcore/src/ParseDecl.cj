@@ -1,19 +1,27 @@
 package cjsyntax
 
-import std.collection.*
-
 extend ParserCore {
-    func declaration(scope!: K = K.SENTINEL, headerAllowed!: Bool = false, importsAllowed!: Bool = false): K {
+    func declaration(scope!: K = K.SENTINEL, headerAllowed!: Bool = false,
+        importsAllowed!: Bool = false, parent!: Option<DeclModifiers> = None): K {
         if (!enter()) { return K.ILLEGAL }
         let m = start(S.Declaration)
         var op = K.AT
         if (!annotations()) {
-            let mods = HashMap<Int64, K>()
-            modifiers(scope: scope, seen: mods)
-            if (localMode()) { modifiers(scope: scope, seen: mods) }
-            while (builtin()) { annotation(); modifiers(scope: scope, seen: mods) }
+            let mods = DeclModifiers()
+            if (scope == K.FOREIGN && let Some(prefix) <- parent) {
+                mods.rows.add(all: prefix.rows)
+                mods.arkTS = prefix.arkTS
+            }
+            modifiers(mods)
+            if (localMode()) { modifiers(mods) }
+            while (builtin()) { annotation(); modifiers(mods) }
+            mods.arkTS = mods.arkTS || hasAnnotation(m, "ArkTS")
+            checkModifiers(mods, scope, m)
             op = k
-            let commonDecl = mods.contains(K.COMMON.code)
+            let commonDecl = mods.has(K.COMMON)
+            if (scope != K.FOREIGN && let Some(outer) <- parent) {
+                checkMemberModifiers(m, mods, outer)
+            }
             if (!allowedIn(scope, op)) { error("declaration not allowed in this scope") }
             if (op == K.PACKAGE || (op == K.MACRO && peek(1) == K.PACKAGE)) {
                 op = K.PACKAGE
@@ -25,24 +33,32 @@ extend ParserCore {
                     error("imports must precede declarations")
                 }
                 importSpec()
-            } else if (op == K.FEATURES && peek(1) == K.LCURL) { featureSet() }
-            else if (op == K.LET || op == K.VAR || op == K.CONST) {
+            } else if (TokenSpec.contextual(op) && peek(1) == K.LCURL) {
+                retag(m, S.Invalid)
+                // A contextual modifier can start the next declaration. Leave it
+                // for the file loop after an incomplete prefix, unlike 'features'.
+                if (op == K.FEATURES || mods.rows.isEmpty() || scope != K.PACKAGE) {
+                    error(if (op == K.FEATURES) { "features must appear first in the file" } else { "expected declaration" })
+                    bump()
+                    tokenGroup()
+                }
+            } else if (op == K.LET || op == K.VAR || op == K.CONST) {
                 retag(m, S.VarDecl)
                 variable(scope, mods)
             } else if (op == K.FUNC || op == K.MACRO || op == K.MAIN) {
                 retag(m, if (op == K.MAIN) { S.MainDecl } else if (op == K.MACRO) { S.MacroDecl } else { S.FuncDecl })
-                let external = scope == K.FOREIGN || mods.contains(K.FOREIGN.code)
+                let external = scope == K.FOREIGN || mods.has(K.FOREIGN)
                 let intrinsic = hasAnnotation(m, "Intrinsic")
                 // A bodyless class or interface method is implicitly abstract.
                 let unimplemented = scope == K.INTERFACE || scope == K.CLASS || commonDecl ||
-                    (scope == K.SENTINEL && mods.contains(K.ABSTRACT.code))
+                    (scope == K.SENTINEL && mods.has(K.ABSTRACT))
                 bump()
                 if (op != K.MAIN) { functionName() }
                 if (op == K.FUNC) {
                     signature(optional: unimplemented || external || intrinsic, external: external, intrinsic: intrinsic)
                 } else { signature() }
             } else if (op == K.CLASS || op == K.INTERFACE || op == K.STRUCT || op == K.ENUM || op == K.EXTEND) {
-                nominal(m, op)
+                nominal(m, op, mods)
             } else if (op == K.TYPE) {
                 retag(m, S.TypeAlias)
                 bump(); name()
@@ -50,7 +66,7 @@ extend ParserCore {
                 expect(K.ASSIGN)
                 parseType()
             } else if (op == K.PROP) { retag(m, S.PropDecl); propertyDecl() }
-            else if (op == K.FOREIGN) { retag(m, S.ForeignBlock); foreignBlock() }
+            else if (op == K.FOREIGN) { retag(m, S.ForeignBlock); foreignBlock(mods) }
             else if (op == K.INIT || op == K.BITNOT) {
                 retag(m, if (op == K.INIT) { S.Constructor } else { S.Finalizer })
                 eat(K.BITNOT); expect(K.INIT); signature(optional: commonDecl && op == K.INIT, kind: op)
@@ -77,13 +93,14 @@ extend ParserCore {
         if (op == K.INIT || (isName(op) && peek(1) == K.LPAREN && text() != "globalAsm")) {
             return scope == K.CLASS || scope == K.STRUCT
         }
-        return scope == K.PACKAGE
+        return scope == K.PACKAGE || (scope == K.FOREIGN && (op == K.CLASS || op == K.INTERFACE || op == K.ENUM))
     }
 
-    private func variable(scope: K, mods: HashMap<Int64, K>): Unit {
+    private func variable(scope: K, mods: DeclModifiers): Unit {
         let constant = k == K.CONST
-        let needsValue = scope == K.PACKAGE && !mods.contains(K.FOREIGN.code) && !mods.contains(K.COMMON.code)
-        if (constant && !mods.contains(K.STATIC.code) && (scope == K.CLASS || scope == K.STRUCT)) {
+        let needsValue = scope == K.PACKAGE && !mods.has(K.FOREIGN) && !mods.has(K.COMMON)
+        if (!constant && mods.has(K.CONST)) { error("unexpected const modifier on variable") }
+        if (constant && !mods.has(K.STATIC) && (scope == K.CLASS || scope == K.STRUCT)) {
             error("constant member must be static")
         }
         bump()
@@ -124,7 +141,7 @@ extend ParserCore {
         else if (!typed && !ctor && !intrinsic) { missing(K.COLON, "expected return type") }
     }
 
-    private func nominal(m: Int64, op: K): Unit {
+    private func nominal(m: Int64, op: K, mods: DeclModifiers): Unit {
         retag(m, if (op == K.STRUCT) { S.StructDecl } else if (op == K.CLASS) { S.ClassDecl }
             else if (op == K.INTERFACE) { S.InterfaceDecl } else if (op == K.ENUM) { S.EnumDecl } else { S.ExtendDecl })
         bump()
@@ -133,6 +150,6 @@ extend ParserCore {
         if (op == K.EXTEND) { parseType() }
         if (k == K.UPPERBOUND) { bounds() }
         constraints()
-        members(op)
+        members(op, mods)
     }
 }

@@ -1,25 +1,51 @@
 import cjcj::ast.{ASTKind, FuncParamList, MacroExpandParam}
 import cjcj::basic.{DiagCategory, DiagnosticEngine, DiagKindRefactor, SourceManager}
+import cjcj::lex.TokenKind as Mod
+import cjcj::lex.TokenKindLiteral
 import cjcj::option.{GlobalOptions, OutputMode}
-import cjcj::parse.{Parser, ScopeKind}
+import cjcj::parse.{DefKind, GetConflictingModifiers, IsModifierAllowed, Parser, ScopeKind}
 import cjsyntax.*
+import std.collection.ArrayList
 import stdx.syntax.fragmentKind
 
 private func roots(result: ParseResult, level: Int64): String {
     var depth = 0
     var kinds = ""
+    var foreignBlock = false
+    var directive = false
     for (event in result.events) {
         match (event.kind) {
             case StartNode =>
                 if (depth == level) {
+                    // The compiler flattens foreign blocks and stores file directives separately.
+                    foreignBlock = false
+                    directive = false
                     kinds += match (event.node) {
+                        case ForeignBlock => foreignBlock = true; ""
+                        case Declaration => directive = true; ""
                         case Lambda => "lambda"
                         case FuncDecl => "func"
                         case ClassDecl => "class"
+                        case StructDecl => "struct"
+                        case InterfaceDecl => "interface"
+                        case EnumDecl => "enum"
                         case Parameter => "param"
                         case VarDecl => "var"
-                        case Declaration => "import"
                         case Invalid => "invalid"
+                        case _ => "?"
+                    }
+                } else if (directive && depth == level + 1) {
+                    kinds += match (event.node) {
+                        case Import => "import"
+                        case PackageHeader => "package"
+                        case Features => "features"
+                        case _ => ""
+                    }
+                } else if (foreignBlock && depth == level + 2) {
+                    kinds += match (event.node) {
+                        case FuncDecl => "func"
+                        case VarDecl => "var"
+                        case ClassDecl => "class"
                         case _ => "?"
                     }
                 }
@@ -66,12 +92,17 @@ private func compare(mode: String, code: String): Bool {
             }
         case _ =>
             let file = p.ParseTopLevel()
-            expected = "import" * file.imports.size
+            if (file.feature.isSome()) { expected += "features" }
+            if (file.packageSpec.isSome()) { expected += "package" }
+            expected += "import" * file.imports.size
             for (n in file.decls) {
                 expected += match (n.astKind) {
                     case ASTKind.FUNC_DECL => "func"
                     case ASTKind.VAR_DECL => "var"
                     case ASTKind.CLASS_DECL => "class"
+                    case ASTKind.STRUCT_DECL => "struct"
+                    case ASTKind.INTERFACE_DECL => "interface"
+                    case ASTKind.ENUM_DECL => "enum"
                     case ASTKind.INVALID_DECL => "invalid"
                     case _ => return false
                 }
@@ -83,23 +114,80 @@ private func compare(mode: String, code: String): Bool {
     let errors = diag.GetCategoryDiagnostic(DiagCategory.PARSE)
     var ok = result.nextInputOrdinal == result.stream.ordinal(result.stream.size - 1) &&
         result.diagnostics.size == Int64(diag.GetErrorCount())
-    if (diag.GetErrorCount() == 0) {
-        ok = ok && actual == expected
-    } else if (errors.size == 1) {
-        let pos = errors[0].GetBegin()
-        let message = match (errors[0].rKind) {
+    ok = ok && actual == expected && errors.size == result.diagnostics.size
+    let lines = LineMap(result.stream.source)
+    let matched = Array<Bool>(result.diagnostics.size, repeat: false)
+    for (i in 0..errors.size) {
+        let pos = errors[i].GetBegin()
+        let message = match (errors[i].rKind) {
             case DiagKindRefactor.parse_expected_no_modifier => "only member parameters may have modifiers"
-            case DiagKindRefactor.parse_expected_decl => "imports must precede declarations"
+            case DiagKindRefactor.parse_expected_decl =>
+                if (errors[i].GetErrorMessage().contains("features")) { "features must appear first in the file" }
+                else if (errors[i].GetErrorMessage().contains("import")) { "imports must precede declarations" }
+                else { "expected declaration" }
+            case DiagKindRefactor.parse_cjmp_outdecl_miss_match => "multiplatform member does not match enclosing declaration"
+            case DiagKindRefactor.parse_unexpected_anno_on => "unexpected annotation on features"
             case DiagKindRefactor.parse_conflict_modifier => "conflicting modifiers"
-            case DiagKindRefactor.parse_expected_character => "expected ','"
+            case DiagKindRefactor.parse_expected_character =>
+                if (errors[i].GetErrorMessage().contains("<NL>")) { "expected newline or semicolon" } else { "expected ','" }
             case _ => "unknown"
         }
-        ok = ok && actual == expected && result.diagnostics[0].message == message &&
-            LineMap(result.stream.source).position(result.diagnostics[0].span.begin) == (pos.line, pos.column)
-        println("reference ${pos.line}:${pos.column} ${errors[0].GetErrorMessage()}")
-    } else { ok = false }
+        var found = false
+        for (j in 0..matched.size where !matched[j]) {
+            let d = result.diagnostics[j]
+            if (d.message == message && lines.position(d.span.begin) == (pos.line, pos.column)) {
+                matched[j] = true
+                found = true
+                break
+            }
+        }
+        ok = ok && found
+        println("reference ${pos.line}:${pos.column} ${errors[i].GetErrorMessage()}")
+    }
     println("${ok} ${mode} ${code} reference=${expected}/${diag.GetErrorCount()} syntax=${actual}/${result.diagnostics.size}")
     return ok
+}
+
+// Only compare modifier collisions here: bodies, initializers and implementations
+// have independent requirements that depend on the particular modifier pair.
+private func modifierPairs(): Int64 {
+    let mods = [Mod.CONST, Mod.STATIC, Mod.PUBLIC, Mod.PRIVATE, Mod.INTERNAL, Mod.PROTECTED, Mod.OVERRIDE,
+        Mod.REDEF, Mod.ABSTRACT, Mod.SEALED, Mod.OPEN, Mod.FOREIGN, Mod.INOUT, Mod.MUT, Mod.UNSAFE,
+        Mod.OPERATOR, Mod.COMMON, Mod.SPECIFIC, Mod.EXCLAVE, Mod.DEMODE]
+    let scopes = [(ScopeKind.TOPLEVEL, "", ""), (ScopeKind.CLASS_BODY, "class C { ", " }"),
+        (ScopeKind.STRUCT_BODY, "struct C { ", " }"), (ScopeKind.INTERFACE_BODY, "interface I { ", " }"),
+        (ScopeKind.ENUM_BODY, "enum E { A; ", " }"), (ScopeKind.EXTEND_BODY, "extend C { ", " }"),
+        (ScopeKind.FUNC_BODY, "func outer() { ", " }"),
+        (ScopeKind.PRIMARY_CONSTRUCTOR_BODY_FOR_CLASS, "class C { C(", ") {} }"),
+        (ScopeKind.PRIMARY_CONSTRUCTOR_BODY_FOR_STRUCT, "struct C { C(", ") {} }")]
+    let declarations = [(DefKind.FUNC, "func f() {}"), (DefKind.VARIABLE, "var v: T"),
+        (DefKind.CLASS, "class C {}"), (DefKind.INTERFACE, "interface I {}"), (DefKind.STRUCT, "struct S {}"),
+        (DefKind.ENUM, "enum E { A }"), (DefKind.PROPERTY, "prop p: T"), (DefKind.CONSTRUCTOR, "init() {}"),
+        (DefKind.PRIMARY_CONSTRUCTOR, "C() {}"), (DefKind.TYPE, "type X = T"), (DefKind.MACRO, "macro m() {}"),
+        (DefKind.PACKAGE, "package p")]
+    var count = 0
+    var failed = 0
+    for ((scope, prefix, suffix) in scopes) {
+        for ((kind, decl) in declarations) {
+            for (second in mods where IsModifierAllowed(kind, scope, second)) {
+                let conflicts = GetConflictingModifiers(kind, scope, second).data
+                for (first in mods where first != second && IsModifierAllowed(kind, scope, first)) {
+                    let code = prefix + TokenKindLiteral(first) + " " + TokenKindLiteral(second) + " " + decl + suffix
+                    let r = parseText(Source(code), EntryPoint.File, options: ParserOptions(compilePlatform: true))
+                    var collisions = 0
+                    for (d in r.diagnostics where d.message == "conflicting modifiers") { collisions++ }
+                    let expected = if (conflicts.contains(first)) { 1 } else { 0 }
+                    if (collisions != expected) {
+                        println("${code} reference conflicts=${expected} syntax=${collisions}")
+                        failed++
+                    }
+                    count++
+                }
+            }
+        }
+    }
+    println("modifier pairs=${count} failed=${failed}")
+    return failed
 }
 
 main(): Int64 {
@@ -120,11 +208,37 @@ main(): Int64 {
         ("platform", "specific private class C {}"), ("platform", "specific foreign var x: T"),
         ("platform", "specific private let x = 1"), ("common", "common foreign func f(): Unit"),
         ("common", "common specific func f() {}"), ("common", "common foreign class C { init() {} }"),
-        ("platform", "specific class C { private specific func f() {} }")]
+        ("platform", "specific class C { private specific func f() {} }"),
+        ("platform", "specific foreign { func f(): Unit }"),
+        ("platform", "foreign specific { func f(): Unit }"), ("common", "foreign common { func f(): Unit }"),
+        ("platform", "specific foreign { func f(): Unit func g(): Unit }"),
+        ("platform", "specific foreign { func f(): Unit; func g(): Unit }"),
+        ("platform", "specific foreign { func f(): Unit; var v: T }"),
+        ("common", "common foreign { func f(): Unit }"), ("common", "common foreign { class C { init() {} } }"),
+        ("platform", "foreign { specific func f(): Unit }"), ("file", "foreign { private func f(): Unit }"),
+        ("file", "features { x.y }\npackage a\nimport a.b\nlet x = 1"),
+        ("file", "@NonProduct\nfeatures {}\npackage a"), ("file", "features { x.y } package a"),
+        ("file", "public features { x.y }"), ("file", "@Deprecated features { x.y }"),
+        ("file", "let x = 1\nfeatures { x.y }"), ("file", "package a\nfeatures { x.y }"),
+        ("file", "import a.b\nfeatures { x.y }"), ("file", "features { x.y }\nfeatures { x.z }"),
+        ("platform", "specific private foreign func f(): Unit"), ("file", "foreign private func f(): Unit"),
+        ("file", "foreign const x: T = 1"), ("file", "private public foreign func f(): Unit"),
+        ("platform", "specific private foreign { func f(): Unit }"),
+        ("file", "public foreign func f(): Unit"), ("file", "foreign internal func f(): Unit"),
+        ("file", "protected foreign func f(): Unit"), ("file", "public foreign var v: T"),
+        ("file", "foreign private var v: T"), ("file", "class C { private open func f() {} }"),
+        ("file", "class C { open internal prop p: T }"), ("file", "class C { const open func f() {} }"),
+        ("file", "struct S { mut const func f() {} }"),
+        ("platform", "class C { specific func f() {} }"), ("common", "class C { common func f(): Unit }"),
+        ("platform", "common class C { init() {}; specific func f() {} }"),
+        ("platform", "specific class C { common func f(): Unit }"),
+        ("common", "common class C { init() {}; common func f(): Unit }"),
+        ("platform", "struct S { public specific var v: T }"), ("platform", "enum E { A; specific func f() {} }"),
+        ("common", "interface I { common prop p: T }"), ("platform", "class C { specific init() {} }")]
     var failed = 0
     for ((mode, code) in cases) {
         if (!compare(mode, code)) { failed++ }
     }
     println("comparisons=${cases.size} failed=${failed}")
-    return failed
+    return failed + modifierPairs()
 }

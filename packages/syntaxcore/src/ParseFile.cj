@@ -3,6 +3,7 @@ package cjsyntax
 extend ParserCore {
     func file(): Unit {
         start(S.File)
+        if (k == K.FEATURES || builtin()) { fileFeatures() }
         var headerAllowed = true
         var importsAllowed = true
         while (k != K.END) {
@@ -10,8 +11,8 @@ extend ParserCore {
             let before = cursor.index
             let priorErrors = errors.size
             let op = declaration(scope: K.PACKAGE, headerAllowed: headerAllowed, importsAllowed: importsAllowed)
-            headerAllowed = headerAllowed && op == K.FEATURES
-            importsAllowed = importsAllowed && (op == K.FEATURES || op == K.PACKAGE || op == K.IMPORT)
+            headerAllowed = false
+            importsAllowed = importsAllowed && (op == K.PACKAGE || op == K.IMPORT)
             progress(before)
             if (errors.size == priorErrors) { separator(K.END) }
         }

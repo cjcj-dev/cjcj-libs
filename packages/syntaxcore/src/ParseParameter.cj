@@ -64,9 +64,11 @@ extend ParserCore {
             errorAt(first, "only member parameters may have modifiers")
             return
         }
+        var hasAccess = false
         for (i in first..cursor.index where !TokenSpec.trivia(input.kind(i))) {
             if (!ModifierRules.access(input.kind(i))) { errorAt(i, "expected access modifier") }
-            else if (i != first) { errorAt(i, "conflicting modifiers") }
+            else if (hasAccess) { errorAt(i, "conflicting modifiers") }
+            else { hasAccess = true }
         }
     }
 }

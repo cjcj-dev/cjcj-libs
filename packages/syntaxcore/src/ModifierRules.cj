@@ -11,15 +11,16 @@ public struct ModifierRules {
     private static func multiplatform(k: K): Bool { k == K.COMMON || k == K.SPECIFIC }
 
     public static func allowed(m: TokenKind, decl: TokenKind, scope: TokenKind): Bool {
+        if (scope == K.FOREIGN) { return allowed(m, decl, K.PACKAGE) }
+        if (decl == K.FOREIGN) { return scope == K.PACKAGE || scope == K.SENTINEL }
         if (multiplatform(m) && decl != K.AT) {
             if (scope == K.FUNC) { return false }
-            if (scope == K.FOREIGN) { return decl == K.FUNC && m == K.SPECIFIC }
             if (decl == K.FUNC || decl == K.LET || decl == K.VAR || decl == K.CONST) { return true }
             if (decl == K.PROP || decl == K.INIT) { return scope != K.PACKAGE }
             return (scope == K.PACKAGE || scope == K.SENTINEL) &&
                 (decl == K.CLASS || decl == K.STRUCT || decl == K.INTERFACE || decl == K.ENUM)
         }
-        if (scope == K.SENTINEL || scope == K.FOREIGN || decl == K.AT) { return true }
+        if (scope == K.SENTINEL || decl == K.AT) { return true }
         if (m == K.EXCLAVE) { return decl == K.FUNC || decl == K.INIT }
         if (scope == K.FUNC) { return m == K.CONST || (m == K.UNSAFE && decl == K.FUNC) }
         if (scope == K.PACKAGE) {
@@ -33,14 +34,14 @@ public struct ModifierRules {
             }
             if (decl == K.ENUM) { return m == K.FOREIGN }
             if (decl == K.FUNC) { return m == K.CONST || m == K.FOREIGN || m == K.UNSAFE }
-            return m == K.FOREIGN && (decl == K.VAR || decl == K.LET)
+            return (m == K.FOREIGN || m == K.CONST) && (decl == K.VAR || decl == K.LET || decl == K.CONST)
         }
         if (decl == K.BITNOT) { return false }
         if (access(m)) { return scope != K.INTERFACE || m == K.PUBLIC }
         if (isName(decl)) { return m == K.CONST }
         if (m == K.STATIC) { return true }
         if (decl == K.INIT) { return m == K.CONST }
-        if (decl == K.VAR || decl == K.LET || decl == K.CONST) { return m == K.DEMODE }
+        if (decl == K.VAR || decl == K.LET || decl == K.CONST) { return m == K.DEMODE || m == K.CONST }
         if (decl == K.FUNC && (m == K.OPERATOR || m == K.UNSAFE || m == K.CONST)) { return true }
         if (m == K.MUT) { return scope != K.ENUM && (scope != K.CLASS || decl == K.PROP) }
         if (m == K.OVERRIDE || m == K.REDEF) { return scope != K.EXTEND }
@@ -67,12 +68,22 @@ public struct ModifierRules {
         }
         if (a == K.STATIC || b == K.STATIC) {
             let other = if (a == K.STATIC) { b } else { a }
-            return other == K.OVERRIDE || other == K.OPEN || other == K.OPERATOR || other == K.DEMODE ||
+            if (other == K.OVERRIDE) {
+                return a == K.OVERRIDE || decl != K.FUNC || (scope != K.STRUCT && scope != K.ENUM)
+            }
+            return other == K.OPEN || other == K.OPERATOR || other == K.DEMODE ||
                 (other == K.MUT && decl == K.FUNC) || (decl == K.INIT && access(other))
         }
         if (a == K.REDEF || b == K.REDEF) {
             let other = if (a == K.REDEF) { b } else { a }
-            return other == K.OVERRIDE || other == K.OPEN || other == K.OPERATOR
+            return other == K.OVERRIDE || other == K.OPEN || (other == K.OPERATOR && (a == K.REDEF || scope == K.CLASS))
+        }
+        if (scope == K.CLASS && (a == K.OPEN || b == K.OPEN)) {
+            let other = if (a == K.OPEN) { b } else { a }
+            return other == K.PRIVATE || other == K.INTERNAL || (decl == K.FUNC && other == K.CONST)
+        }
+        if (scope == K.STRUCT && decl == K.FUNC && (a == K.MUT || b == K.MUT)) {
+            return a == K.CONST || b == K.CONST
         }
         if (a == K.SEALED || b == K.SEALED) {
             let other = if (a == K.SEALED) { b } else { a }
@@ -80,10 +91,19 @@ public struct ModifierRules {
         }
         if (a == K.FOREIGN || b == K.FOREIGN) {
             let other = if (a == K.FOREIGN) { b } else { a }
-            return other == K.UNSAFE || other == K.CONST || other == K.EXCLAVE
+            if (decl == K.FUNC) { return access(other) || other == K.UNSAFE || other == K.CONST || other == K.EXCLAVE }
+            return (decl == K.LET || decl == K.VAR || decl == K.CONST) &&
+                (other == K.PUBLIC || other == K.CONST || (a == K.FOREIGN && b == K.UNSAFE))
         }
-        return false
+        return scope == K.PACKAGE && decl == K.FUNC && a == K.EXCLAVE && b == K.ABSTRACT
     }
+}
+
+internal class DeclModifiers {
+    let rows = ArrayList<Int64>()
+    let kinds = HashMap<Int64, K>()
+    var arkTS = false
+    func has(kind: K): Bool { kinds.contains(kind.code) }
 }
 
 extend ParserCore {
@@ -94,7 +114,7 @@ extend ParserCore {
     }
 
     func modifierAhead(): Bool {
-        if (TokenSpec.contextual(k) && peek(1) == K.LPAREN) { return false }
+        if (TokenSpec.contextual(k) && (peek(1) == K.LPAREN || peek(1) == K.LCURL)) { return false }
         if (k == K.CONST) {
             let next = peek(1)
             return next == K.FUNC || next == K.INIT || (isName(next) && peek(2) == K.LPAREN) ||
@@ -110,12 +130,25 @@ extend ParserCore {
         return ModifierRules.modifier(k) || localModifier()
     }
 
-    func modifiers(scope!: K = K.SENTINEL, seen!: HashMap<Int64, K> = HashMap<Int64, K>()): Unit {
+    func modifiers(mods: DeclModifiers): Unit {
         if (!modifierAhead()) { return }
         start(S.Modifiers)
-        let startRow = cursor.index
-        while (modifierAhead()) { bump() }
-        for (i in startRow..cursor.index where !TokenSpec.trivia(input.kind(i))) {
+        while (modifierAhead()) {
+            mods.rows.add(cursor.index)
+            bump()
+        }
+        finish()
+    }
+
+    func checkModifiers(mods: DeclModifiers, scope: K, marker: Int64): Unit {
+        // Foreign blocks supply a prefix, not a declaration kind. Check the prefix
+        // in source order against each enclosed declaration, without replaying tokens.
+        if (k == K.FOREIGN) { mods.rows.add(cursor.index); return }
+        if (TokenSpec.contextual(k) && peek(1) == K.LCURL) { return }
+        if (k == K.CONST) { mods.rows.add(cursor.index) }
+        let js = hasAnnotation(marker, "JS")
+        let seen = mods.kinds
+        for (i in mods.rows) {
             let mod = modifierKind(i)
             if (seen.contains(mod.code)) {
                 errorAt(i, "duplicate modifier")
@@ -124,14 +157,23 @@ extend ParserCore {
             if ((mod == K.COMMON || mod == K.SPECIFIC) && !options.compileCommon && !options.compilePlatform) {
                 errorAt(i, "multiplatform declarations are disabled")
             }
-            if (!ModifierRules.allowed(mod, k, scope)) { errorAt(i, "modifier not allowed in this scope") }
+            if (!ModifierRules.allowed(mod, k, scope)) {
+                errorAt(i, "modifier not allowed in this scope")
+                continue
+            }
             // Only distinct kinds enter this loop, bounded by the modifier vocabulary.
             for ((_, prior) in seen) {
-                if (ModifierRules.conflict(mod, prior, k, scope)) { errorAt(i, "conflicting modifiers"); break }
+                if (!ModifierRules.conflict(mod, prior, k, scope)) { continue }
+                if (mod == K.FOREIGN || prior == K.FOREIGN) {
+                    let other = if (mod == K.FOREIGN) { prior } else { mod }
+                    if (ModifierRules.access(other) && (js || (k == K.FUNC && mods.arkTS && other != K.PRIVATE))) {
+                        continue
+                    }
+                }
+                errorAt(i, "conflicting modifiers")
             }
             seen.add(mod.code, mod)
         }
-        finish()
     }
 
     private func modifierKind(i: Int64): K {

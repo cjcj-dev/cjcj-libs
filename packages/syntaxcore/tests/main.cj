@@ -371,6 +371,39 @@ private func multiPlatformConflicts(): Bool {
         !rejects("internal common func f(): Unit", E.File, opts: opts)
 }
 
+private func multiPlatformMembers(): Bool {
+    for (opts in [ParserOptions(compileCommon: true), ParserOptions(compilePlatform: true)]) {
+        for (mod in ["specific", "platform", "common"]) {
+            let member = "${mod} func f() {}"
+            if (!rejects("class C { ${member} }", E.File, opts: opts) ||
+                rejects("common class C { init() {}; ${member} }", E.File, opts: opts) != (mod != "common") ||
+                rejects("specific struct S { ${member} }", E.File, opts: opts) ||
+                rejects("platform enum E { A; ${member} }", E.File, opts: opts)) { return false }
+        }
+    }
+    return true
+}
+
+private func foreignModifiers(): Bool {
+    let opts = ParserOptions(compilePlatform: true)
+    for (access in ["public", "private", "internal", "protected"]) {
+        if (!rejects("${access} foreign func f(): Unit", E.File) ||
+            !rejects("foreign ${access} func f(): Unit", E.File) ||
+            rejects("${access} foreign var x: T", E.File) != (access == "public")) { return false }
+    }
+    return rejects("specific private foreign func f(): Unit", E.File, opts: opts) &&
+        rejects("foreign const x: T = 1", E.File) && rejects("const foreign func f(): T", E.File)
+}
+
+private func foreignBlocks(): Bool {
+    let opts = ParserOptions(compilePlatform: true)
+    return !rejects("specific foreign { func f(): Unit; func g(): Unit }", E.File, opts: opts) &&
+        !rejects("common foreign { class C { init() {} } }", E.File, opts: opts) &&
+        rejects("common foreign { func f(): Unit }", E.File, opts: opts) &&
+        rejects("specific foreign { func f(): Unit; var v: T }", E.File, opts: opts) &&
+        rejects("foreign { private func f(): Unit }", E.File)
+}
+
 private func trivia(): Bool {
     let code = "\t/* a /* b */ c */\r\nlet x = 1 // tail\r\n  "
     let result = parseText(Source(code), E.File)
@@ -506,7 +539,12 @@ main(): Int64 {
         ("invalid package modifier", { => !parseText(Source("private package hidden"), E.File).diagnostics.isEmpty() }),
         ("modifiers", { => clean("static mut prop p: Int64", E.Declaration) &&
             !parseText(Source("static mut func f() {}"), E.Declaration).diagnostics.isEmpty() }),
-        ("imports", { => clean("package a::b\nimport a::d.{Foo as F, Bar}\nfeatures { x.y }", E.File) }),
+        ("imports", { => clean("features { x.y }\npackage a::b\nimport a::d.{Foo as F, Bar}", E.File) }),
+        ("features position", { => rejects("let x = 1\nfeatures { x.y }", E.File) &&
+            rejects("package a\nfeatures { x.y }", E.File) && rejects("import a.b\nfeatures { x.y }", E.File) &&
+            rejects("features { x.y }\nfeatures { x.z }", E.File) && rejects("features { x.y }", E.Declaration) }),
+        ("multiplatform members", multiPlatformMembers), ("foreign modifiers", foreignModifiers),
+        ("foreign blocks", foreignBlocks),
         ("pattern", { => clean("Some((a, _: Int64))", E.Pattern) }),
         ("statement", { => clean("if (let Some(x) <- y) { return x }", E.Statement) }),
         ("parameter", { => clean("x!: Int64 = 1", E.Parameter) }),

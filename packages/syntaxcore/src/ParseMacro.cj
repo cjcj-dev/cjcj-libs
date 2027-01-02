@@ -69,8 +69,7 @@ extend ParserCore {
             else if (scope == K.FOREIGN || (k == K.AT && !builtin()) || declarationAhead() ||
                 ((scope == K.CLASS || scope == K.STRUCT) && isName(k) && peek(1) == K.LPAREN) ||
                 (scope == K.PACKAGE && k == K.IDENTIFIER && text() == "globalAsm" && peek(1) == K.LPAREN)) {
-                let op = declaration(scope: scope)
-                if (op == K.FEATURES) { error("unexpected file directive in macro expansion") }
+                declaration(scope: scope)
             } else { expr(0) }
             progress(before)
             separator(K.END)
