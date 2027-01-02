@@ -563,6 +563,31 @@ private func recovery(): Bool {
     return missing && error && recovered && r.diagnostics[0].span.begin == 4 && r.diagnostics[0].span.fileID == 7
 }
 
+private func assemblyLookahead(): Bool {
+    for ((tail, assembly, malformed) in [
+        ("sym + 1)", false, false), ("options)", false, false), ("out = 1)", false, false),
+        ("\"b\", lateout)", false, false), ("sym value)", true, false),
+        ("arg = in(reg) v)", true, false), ("options(nomem))", true, false),
+        ("in(reg))", true, true), ("options(", true, true)
+    ]) {
+        let code = "asm(\"a\", " + tail
+        let parsed = parseText(Source(code), E.Expression)
+        let tokens = Array<Token>(parsed.stream.size, {i => parsed.stream.token(i)})
+        for (r in [parsed, parseTokens(tokens, E.Expression)]) {
+            let correct = match (r.events[1].node) {
+                case SyntaxKind.Call => !assembly
+                case SyntaxKind.InlineAsm => assembly
+                case _ => false
+            }
+            if (!correct || (r.diagnostics.size > 0) != malformed) {
+                println("${code}: ${nodeTree(r)}, diagnostics=${r.diagnostics.size}")
+                return false
+            }
+        }
+    }
+    return true
+}
+
 private func recoveredFile(code: String, expected: String, errors: Array<String>, missing!: Array<T> = []): Bool {
     let parsed = parseText(Source(code), E.File)
     let tokens = Array<Token>(parsed.stream.size, {i => parsed.stream.token(i)})
@@ -721,6 +746,7 @@ main(): Int64 {
         ("macro nodes", { => clean("@M[x](a, {b})", E.MacroNodes) }),
         ("quote", { => clean("quote(let $x = $(value))", E.Expression) }),
         ("assembly", { => clean("asm(\"nop\", in(reg) v, options(nomem))", E.Expression) }),
+        ("assembly lookahead", { => assemblyLookahead() }),
         ("interop", { => clean("foreign { func f(x: Int64): Unit }", E.Declaration) })
     ]
     var failed = 0

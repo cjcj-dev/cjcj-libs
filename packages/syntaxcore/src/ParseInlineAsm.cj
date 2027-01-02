@@ -6,10 +6,20 @@ extend ParserCore {
     func asmAhead(): Bool {
         if (peek(1) != K.LPAREN || !asmString(peek(2))) { return false }
         var n = 2
-        while (asmString(peek(n)) && peek(n + 1) == K.COMMA) { n += 2 }
-        if (peek(n + 1) == K.ASSIGN) { n += 2 }
+        while (asmString(peek(n))) {
+            if (peek(n + 1) != K.COMMA) { return false }
+            n += 2
+        }
+        if (isName(peek(n)) && peek(n + 1) == K.ASSIGN) { n += 2 }
+        let after = peek(n + 1)
+        if (peek(n) == K.IN || peek(n) == K.CONST) { return true }
+        if (peek(n) == K.INOUT) { return after == K.LPAREN }
+        // Contextual clause names alone are also valid ordinary arguments.
+        if (peek(n) != K.IDENTIFIER) { return false }
         return match (input.raw(peekIndex(n))) {
-            case "sym" | "in" | "const" | "inout" | "out" | "lateout" | "inlateout" | "options" | "clobber" | "clobber_abi" => true
+            case "sym" => isName(after) || primitive(after) || after == K.THIS || after == K.SUPER ||
+                after == K.LPAREN || after == K.AT
+            case "out" | "lateout" | "inlateout" | "options" | "clobber" | "clobber_abi" => after == K.LPAREN
             case _ => false
         }
     }
