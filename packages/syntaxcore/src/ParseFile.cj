@@ -4,12 +4,14 @@ extend ParserCore {
     func file(): Unit {
         start(S.File)
         var headerAllowed = true
+        var importsAllowed = true
         while (k != K.END) {
             if (eat(K.SEMI)) { continue }
             let before = cursor.index
             let priorErrors = errors.size
-            let op = declaration(scope: K.PACKAGE, headerAllowed: headerAllowed)
+            let op = declaration(scope: K.PACKAGE, headerAllowed: headerAllowed, importsAllowed: importsAllowed)
             headerAllowed = headerAllowed && op == K.FEATURES
+            importsAllowed = importsAllowed && (op == K.FEATURES || op == K.PACKAGE || op == K.IMPORT)
             progress(before)
             if (errors.size == priorErrors) { separator(K.END) }
         }

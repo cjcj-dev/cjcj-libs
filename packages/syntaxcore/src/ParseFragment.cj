@@ -3,7 +3,8 @@ package cjsyntax
 extend ParserCore {
     func declarationAhead(): Bool {
         if (k == K.UNSAFE && peek(1) == K.LCURL) { return false }
-        if (k == K.AT) { return builtin() || annotatedDecl() || modalAhead() }
+        if (builtin()) { return !annotatedLambda() }
+        if (k == K.AT) { return annotatedDecl() || modalAhead() }
         return k == K.CLASS || k == K.STRUCT || k == K.INTERFACE || k == K.ENUM || k == K.EXTEND ||
             k == K.TYPE || k == K.PROP || k == K.MACRO || k == K.MAIN || k == K.FUNC || k == K.INIT ||
             k == K.LET || k == K.VAR || k == K.CONST || k == K.FOREIGN || k == K.AT_EXCL ||

@@ -39,9 +39,10 @@ extra input.
 
 * `ParserOptions.macroScope` defaults to `MacroScope.TopLevel`. Select the
   enclosing member body or `Block` for scoped declarations and expressions.
-  `Expression` accepts expressions only. `Arguments`, `Parameters` and
-  `PrimaryParameters` parse comma-separated expansions without surrounding
-  parentheses. Raw invocation input remains in `TokenGroup` nodes.
+  `Expression` accepts expressions only. `Arguments` requires commas.
+  `Parameters` and `PrimaryParameters` also accept newlines and semicolons
+  until the first comma. Only `let` and `var` members of a primary constructor
+  can have access modifiers. Raw invocation input remains in `TokenGroup` nodes.
 * `Fragment` accepts sequences separated by newlines, semicolons or commas.
   `FragmentKind.Auto` recognizes declarations, typed bindings, wildcards and
   type syntax, preferring expressions for ambiguous names, calls and tuples.
@@ -74,4 +75,13 @@ cjpm build -j 4 -m packages/syntaxcore --target-dir "$out"
 lib="$out/release/cjsyntax"
 cjc -j 4 --import-path "$lib" -L "$lib" -lcjsyntax packages/syntaxcore/tests/main.cj -o "$out/check"
 "$out/check"
+```
+
+The optional differential test uses the compiler parser and the native stdx
+fragment parser. With the same SDK and `lib` as above, provide the stdx source
+directory (`src/stdx/syntax`), compiler build directory (`target/release`)
+and directory containing `libcjselfhost_support`:
+
+```sh
+bash packages/syntaxcore/tests/differential/run.sh "$lib" "$stdx_src" "$compiler_libs" "$shim"
 ```

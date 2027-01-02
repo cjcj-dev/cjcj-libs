@@ -47,9 +47,15 @@ extend ParserCore {
             case ForeignBody => expandedItems(K.FOREIGN)
             case Block => expandedItems(K.FUNC)
             case Expression => expandedItems(K.SENTINEL)
-            case Parameters => expandedList(true)
-            case PrimaryParameters => expandedList(true, primary: true)
-            case Arguments => expandedList(false)
+            case Parameters => expandedParameters(false)
+            case PrimaryParameters => expandedParameters(true)
+            case Arguments =>
+                while (k != K.END) {
+                    let before = cursor.index
+                    expr(0)
+                    progress(before)
+                    if (k != K.END) { expect(K.COMMA) }
+                }
         }
         finish()
     }
@@ -60,24 +66,33 @@ extend ParserCore {
             let before = cursor.index
             if (scope == K.SENTINEL) { expr(0) }
             else if (scope == K.ENUM && (k == K.BITOR || (isName(k) && !modifierAhead()))) { enumCases() }
-            else if (scope == K.FOREIGN || k == K.AT || declarationAhead() ||
+            else if (scope == K.FOREIGN || (k == K.AT && !builtin()) || declarationAhead() ||
                 ((scope == K.CLASS || scope == K.STRUCT) && isName(k) && peek(1) == K.LPAREN) ||
                 (scope == K.PACKAGE && k == K.IDENTIFIER && text() == "globalAsm" && peek(1) == K.LPAREN)) {
                 let op = declaration(scope: scope)
-                if (op == K.IMPORT || op == K.FEATURES) { error("unexpected file directive in macro expansion") }
+                if (op == K.FEATURES) { error("unexpected file directive in macro expansion") }
             } else { expr(0) }
             progress(before)
             separator(K.END)
         }
     }
 
-    private func expandedList(params: Bool, primary!: Bool = false): Unit {
+    private func expandedParameters(primary: Bool): Unit {
         let state = ParameterState()
+        // The first comma switches the rest of the expansion to list syntax.
+        var commaList = eat(K.COMMA)
         while (k != K.END) {
+            while (eat(K.SEMI)) {}
+            if (k == K.END) { break }
             let before = cursor.index
-            if (params) { parameter(false, state: state, primary: primary) } else { expr(0) }
+            parameter(false, state: state, primary: primary)
             progress(before)
-            if (k != K.END) { expect(K.COMMA) }
+            if (k == K.END) { break }
+            if (eat(K.COMMA)) { commaList = true; continue }
+            if (!commaList && (k == K.SEMI || nl)) { continue }
+            if (commaList) { missing(K.COMMA, "expected ','") } else { separator(K.END) }
+            // Keep the unparsed suffix lossless without inventing extra parameters.
+            while (k != K.END) { bump() }
         }
     }
 }

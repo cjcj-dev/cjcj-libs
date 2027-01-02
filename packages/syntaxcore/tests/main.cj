@@ -144,6 +144,11 @@ private func label(node: SyntaxKind): String {
         case Constructor => "ctor"
         case Parameters => "params"
         case Parameter => "param"
+        case Annotation => "annotation"
+        case Lambda => "lambda"
+        case LambdaParameters => "lambdaParams"
+        case Spawn => "spawn"
+        case Call => "call"
         case Block => "block"
         case Statement => "stmt"
         case TuplePattern => "tuplePat"
@@ -231,6 +236,34 @@ private func macroSequences(): Bool {
         expansion("a; b", MacroScope.Expression, "(ref)(ref)")
 }
 
+private func parameterModifiers(): Bool {
+    let ordinary = ParserOptions(macroScope: MacroScope.Parameters)
+    let primary = ParserOptions(macroScope: MacroScope.PrimaryParameters)
+    for (access in ["public", "private", "protected", "internal"]) {
+        if (!rejects(access + " x: T", E.MacroNodes, opts: ordinary) ||
+            !rejects(access + " x: T", E.MacroNodes, opts: primary) ||
+            !expansion(access + ": T", MacroScope.Parameters, "(param(type(refType)))") ||
+            !clean("class C { C(" + access + " let x: T) {} }", E.File)) { return false }
+    }
+    return rejects("mut x: T", E.MacroNodes, opts: ordinary) && rejects("inout x: T", E.Parameter) &&
+        rejects("func f(public x: T) {}", E.File) && rejects("public var x: T", E.MacroNodes, opts: ordinary) &&
+        rejects("private public let x: T", E.MacroNodes, opts: primary) &&
+        rejects("mut var x: T", E.MacroNodes, opts: primary) &&
+        expansion("public var x: T", MacroScope.PrimaryParameters, "(param(type(refType)))")
+}
+
+private func parameterSeparators(): Bool {
+    let param = "(param(type(refType)))"
+    let opts = ParserOptions(macroScope: MacroScope.Parameters)
+    return expansion("x: T; y: U", MacroScope.Parameters, param * 2) &&
+        expansion("x: T\ny: U", MacroScope.Parameters, param * 2) &&
+        expansion(";x: T;; y: U, z: V,", MacroScope.Parameters, param * 3) &&
+        expansion("x: T; public let y: U", MacroScope.PrimaryParameters, param * 2) &&
+        rejects("x: T, y: U; z: V", E.MacroNodes, opts: opts) &&
+        rejects("x: T, y: U\nz: V", E.MacroNodes, opts: opts) &&
+        rejects("x!: T; y: U", E.MacroNodes, opts: opts) && rejects("func f(x: T; y: U) {}", E.File)
+}
+
 private func structuredExpansion(): Bool {
     let tokens = [Token(T.LET, "let"), Token(T.IDENTIFIER, "a"), Token(T.ASSIGN, "="),
         Token(T.INTEGER_LITERAL, "1"), Token(T.NL, "\n"), Token(T.IDENTIFIER, "a")]
@@ -261,6 +294,30 @@ private func fragmentDeclarations(): Bool {
             "(var(binding)(literal))(var(binding)(literal))(var(binding)(literal))(binary(ref)(ref))") &&
         tree("type 别 = Int64; prop p: T; macro M(x: Tokens) {}; main() {}", E.Fragment,
             "(alias(type(primitive)))(prop(type(refType)))(macro(params(param(type(refType))))(block))(main(params)(block))")
+}
+
+private func annotatedLambdas(): Bool {
+    let lambda = "(lambda(annotation)(lambdaParams)(stmt(literal)))"
+    for (anno in ["@OverflowWrapping", "@OverflowSaturating", "@OverflowThrowing", "@EnsurePreparedToMock"]) {
+        if (!tree(anno + " { => 1 }", E.Fragment, lambda) || !tree(anno + " { => 1 }", E.Expression, lambda) ||
+            !expansion(anno + " { => 1 }", MacroScope.Block, lambda)) { return false }
+    }
+    let closure = "(lambda(annotation)(stmt(literal)))"
+    return tree("@OverflowWrapping func f() {}", E.Fragment, "(func(annotation)(params)(block))") &&
+        tree("f @OverflowWrapping { 1 }", E.Fragment, "(call(ref)${closure})") &&
+        tree("spawn @OverflowWrapping { 1 }", E.Fragment, "(spawn${closure})") &&
+        tree("@OverflowWrapping { => 1 }", E.Statement, "(stmt${lambda})") &&
+        rejects("@OverflowWrapping a + b", E.Fragment) && rejects("@Deprecated { => 1 }", E.Fragment) &&
+        rejects("@OverflowWrapping { 1 }", E.Fragment)
+}
+
+private func importOrder(): Bool {
+    let late = parseText(Source("let x = 1\nimport a.b\nfunc f() {}"), E.File)
+    return late.diagnostics.size == 1 && late.diagnostics[0].span.begin == 10 &&
+        late.nextInputOrdinal == late.stream.ordinal(late.stream.size - 1) &&
+        rejects("let x = 1\nimport a.b", E.File) && rejects("class A {}; public import a.b", E.File) &&
+        rejects("@M()\nimport a.b", E.File) && clean("macro package p\nimport a.b", E.File) &&
+        clean("package p\npublic import a.b; import c.d\nlet x = 1", E.File)
 }
 
 private func fragmentKinds(): Bool {
@@ -294,6 +351,24 @@ private func multiPlatform(): Bool {
         }
     }
     return rejects("platform func f() {}", E.File) && clean("let platform = 1", E.File)
+}
+
+private func multiPlatformConflicts(): Bool {
+    let opts = ParserOptions(compileCommon: true)
+    for (mod in ["common", "specific", "platform"]) {
+        for (decl in ["func f() {}", "let x = 1", "class C {}", "struct S {}", "interface I {}", "enum E { A }"]) {
+            let reverseConflict = mod == "common" || !decl.startsWith("func")
+            if (!rejects("private ${mod} ${decl}", E.File, opts: opts) ||
+                rejects("${mod} private ${decl}", E.File, opts: opts) != reverseConflict) { return false }
+        }
+        if (!rejects("foreign ${mod} var v: T", E.File, opts: opts) ||
+            !rejects("${mod} foreign let v: T", E.File, opts: opts) ||
+            rejects("specific class C { private ${mod} func f() {} }", E.File, opts: opts)) { return false }
+    }
+    return rejects("foreign common func f(): Unit", E.File, opts: opts) &&
+        rejects("platform common func f() {}", E.File, opts: opts) &&
+        !rejects("specific foreign func f(): Unit", E.File, opts: opts) &&
+        !rejects("internal common func f(): Unit", E.File, opts: opts)
 }
 
 private func trivia(): Bool {
@@ -381,6 +456,10 @@ private func recovery(): Bool {
 
 main(): Int64 {
     let cases: Array<(String, () -> Bool)> = [
+        ("parameter modifiers", parameterModifiers), ("parameter separators", parameterSeparators),
+        ("annotated lambdas", annotatedLambdas), ("import order", importOrder),
+        ("private common function", { => rejects("private common func f(): Unit", E.File,
+            opts: ParserOptions(compileCommon: true)) }), ("multiplatform conflicts", multiPlatformConflicts),
         ("macro declaration error", { => rejects("let = 1", E.MacroNodes) }),
         ("macro declaration tree", { => tree("let x = 1; func f() {}", E.MacroNodes,
             "(nodes(var(binding)(literal))(func(params)(block)))") }),

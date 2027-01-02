@@ -44,7 +44,7 @@ extend ParserCore {
             }
             expect(K.RPAREN)
         } else if (op == K.LSQUARE) { retag(m, S.ArrayExpr); arguments(K.RSQUARE) }
-        else if (op == K.LCURL) { retag(m, S.Lambda); lambdaBody(false) }
+        else if (op == K.LCURL || annotatedLambda()) { retag(m, S.Lambda); lambdaBody(false) }
         else if (op == K.QUOTE) { retag(m, S.Quote); quoteExpr() }
         else if (op == K.VARRAY) { varrayType() }
         else if (op == K.AT || op == K.AT_EXCL) {
@@ -77,6 +77,12 @@ extend ParserCore {
     }
 
     private func lambdaBody(tail: Bool): Unit {
+        if (k == K.AT) {
+            let name = input.raw(peekIndex(1))
+            if (name != "OverflowThrowing" && name != "OverflowWrapping" && name != "OverflowSaturating" &&
+                name != "EnsurePreparedToMock") { error("annotation not allowed on lambda") }
+            annotation()
+        }
         expect(K.LCURL)
         let mark = Checkpoint(this)
         start(S.LambdaParameters)

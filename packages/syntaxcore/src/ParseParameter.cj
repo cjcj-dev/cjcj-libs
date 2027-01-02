@@ -29,8 +29,7 @@ extend ParserCore {
             }
         }
         if (!complete && !eat(K.ELLIPSIS)) {
-            while ((ModifierRules.access(k) && peek(1) != K.COLON && peek(1) != K.NOT) ||
-                k == K.INOUT || k == K.MUT) { bump() }
+            parameterModifiers(primary)
             let member = k == K.LET || k == K.VAR
             if (member) {
                 if (!primary) { error("member parameter requires a primary constructor") }
@@ -52,5 +51,22 @@ extend ParserCore {
             }
         }
         finish()
+    }
+
+    private func parameterModifiers(primary: Bool): Unit {
+        let first = cursor.index
+        while (modifierAhead() || k == K.CONST) {
+            if (TokenSpec.contextual(k) && (peek(1) == K.COLON || peek(1) == K.NOT)) { break }
+            bump()
+        }
+        if (first == cursor.index) { return }
+        if (!primary || (k != K.LET && k != K.VAR)) {
+            errorAt(first, "only member parameters may have modifiers")
+            return
+        }
+        for (i in first..cursor.index where !TokenSpec.trivia(input.kind(i))) {
+            if (!ModifierRules.access(input.kind(i))) { errorAt(i, "expected access modifier") }
+            else if (i != first) { errorAt(i, "conflicting modifiers") }
+        }
     }
 }

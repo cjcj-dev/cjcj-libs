@@ -14,9 +14,9 @@ extend ParserCore {
     func statement(): Unit {
         start(S.Statement)
         if (!eat(K.SEMI)) {
-            while (builtin()) { annotation() }
+            while (builtin() && !annotatedLambda()) { annotation() }
             if (k == K.LET || k == K.VAR || k == K.CONST || k == K.FUNC || (k == K.UNSAFE && peek(1) == K.FUNC) ||
-                localModifier() || (k == K.AT && annotatedDecl())) {
+                localModifier() || (k == K.AT && !builtin() && annotatedDecl())) {
                 declaration(scope: K.FUNC)
             } else { expr(0) }
             eat(K.SEMI)
@@ -75,7 +75,7 @@ extend ParserCore {
             retag(m, if (op == K.SPAWN) { S.Spawn } else { S.UnsafeBlock })
             bump()
             if (op == K.SPAWN && k == K.LPAREN) { arguments(K.RPAREN) }
-            if (op == K.SPAWN && k == K.LCURL) { lambda(true) } else { block() }
+            if (op == K.SPAWN && (k == K.LCURL || annotatedLambda())) { lambda(true) } else { block() }
         } else if (op == K.RETURN || op == K.THROW || op == K.CONTINUE || op == K.BREAK) {
             retag(m, S.Jump)
             bump()

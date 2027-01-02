@@ -3,7 +3,7 @@ package cjsyntax
 import std.collection.*
 
 extend ParserCore {
-    func declaration(scope!: K = K.SENTINEL, headerAllowed!: Bool = false): K {
+    func declaration(scope!: K = K.SENTINEL, headerAllowed!: Bool = false, importsAllowed!: Bool = false): K {
         if (!enter()) { return K.ILLEGAL }
         let m = start(S.Declaration)
         var op = K.AT
@@ -16,10 +16,16 @@ extend ParserCore {
             let commonDecl = mods.contains(K.COMMON.code)
             if (!allowedIn(scope, op)) { error("declaration not allowed in this scope") }
             if (op == K.PACKAGE || (op == K.MACRO && peek(1) == K.PACKAGE)) {
+                op = K.PACKAGE
                 if (!headerAllowed) { error("package header must precede imports and declarations") }
                 packageHeader()
-            } else if (op == K.IMPORT) { importSpec() }
-            else if (op == K.FEATURES && peek(1) == K.LCURL) { featureSet() }
+            } else if (op == K.IMPORT) {
+                if (!importsAllowed) {
+                    retag(m, S.Invalid)
+                    error("imports must precede declarations")
+                }
+                importSpec()
+            } else if (op == K.FEATURES && peek(1) == K.LCURL) { featureSet() }
             else if (op == K.LET || op == K.VAR || op == K.CONST) {
                 retag(m, S.VarDecl)
                 variable(scope, mods)

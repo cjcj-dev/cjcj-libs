@@ -64,7 +64,7 @@ extend ParserCore {
                     error("expected optional chain suffix")
                 }
                 bump()
-            } else if (k == K.LCURL && trailing) {
+            } else if (trailing && (k == K.LCURL || annotatedLambda())) {
                 m = precede(m, S.Call)
                 lambda(true)
             } else if (modalAhead()) {

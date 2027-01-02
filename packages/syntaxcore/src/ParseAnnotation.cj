@@ -24,6 +24,10 @@ extend ParserCore {
         }
     }
 
+    func annotatedLambda(): Bool {
+        k == K.AT && peek(2) == K.LCURL && builtin()
+    }
+
     func annotatedDecl(): Bool {
         let state = Checkpoint(this)
         let done = annotations()

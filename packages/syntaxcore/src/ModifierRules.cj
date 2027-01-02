@@ -8,18 +8,26 @@ public struct ModifierRules {
             k == K.EXCLAVE || k == K.DEMODE
     }
     public static func access(k: TokenKind): Bool { k.code >= K.PUBLIC.code && k.code <= K.PROTECTED.code }
+    private static func multiplatform(k: K): Bool { k == K.COMMON || k == K.SPECIFIC }
+
     public static func allowed(m: TokenKind, decl: TokenKind, scope: TokenKind): Bool {
+        if (multiplatform(m) && decl != K.AT) {
+            if (scope == K.FUNC) { return false }
+            if (scope == K.FOREIGN) { return decl == K.FUNC && m == K.SPECIFIC }
+            if (decl == K.FUNC || decl == K.LET || decl == K.VAR || decl == K.CONST) { return true }
+            if (decl == K.PROP || decl == K.INIT) { return scope != K.PACKAGE }
+            return (scope == K.PACKAGE || scope == K.SENTINEL) &&
+                (decl == K.CLASS || decl == K.STRUCT || decl == K.INTERFACE || decl == K.ENUM)
+        }
         if (scope == K.SENTINEL || scope == K.FOREIGN || decl == K.AT) { return true }
         if (m == K.EXCLAVE) { return decl == K.FUNC || decl == K.INIT }
         if (scope == K.FUNC) { return m == K.CONST || (m == K.UNSAFE && decl == K.FUNC) }
-        let multi = m == K.COMMON || m == K.SPECIFIC
         if (scope == K.PACKAGE) {
             if (decl == K.PACKAGE) { return access(m) && m != K.PRIVATE }
             if (decl == K.MAIN) { return m == K.UNSAFE }
             if (decl == K.EXTEND) { return false }
             if (access(m)) { return true }
             if (decl == K.IMPORT || decl == K.TYPE || decl == K.MACRO) { return false }
-            if (multi) { return true }
             if (decl == K.CLASS || decl == K.INTERFACE) {
                 return m == K.OPEN || m == K.SEALED || m == K.FOREIGN || (decl == K.CLASS && m == K.ABSTRACT)
             }
@@ -30,7 +38,7 @@ public struct ModifierRules {
         if (decl == K.BITNOT) { return false }
         if (access(m)) { return scope != K.INTERFACE || m == K.PUBLIC }
         if (isName(decl)) { return m == K.CONST }
-        if (multi || m == K.STATIC) { return true }
+        if (m == K.STATIC) { return true }
         if (decl == K.INIT) { return m == K.CONST }
         if (decl == K.VAR || decl == K.LET || decl == K.CONST) { return m == K.DEMODE }
         if (decl == K.FUNC && (m == K.OPERATOR || m == K.UNSAFE || m == K.CONST)) { return true }
@@ -41,7 +49,22 @@ public struct ModifierRules {
     }
 
     public static func conflict(a: TokenKind, b: TokenKind, decl: TokenKind): Bool {
+        conflict(a, b, decl, K.PACKAGE)
+    }
+
+    // The compiler checks each new modifier (a) against earlier modifiers (b).
+    internal static func conflict(a: K, b: K, decl: K, scope: K): Bool {
         if (a == b || (access(a) && access(b))) { return true }
+        if (multiplatform(a) || multiplatform(b)) {
+            if (multiplatform(a) && multiplatform(b)) { return true }
+            if (scope != K.PACKAGE && scope != K.SENTINEL && scope != K.FOREIGN) { return false }
+            let other = if (multiplatform(a)) { b } else { a }
+            // On functions only, 'private' does not list a preceding 'specific' as a conflict.
+            if (other == K.PRIVATE) { return decl != K.FUNC || b != K.SPECIFIC }
+            if (other != K.FOREIGN) { return false }
+            return decl == K.LET || decl == K.VAR || decl == K.CONST ||
+                (decl == K.FUNC && (a == K.COMMON || b == K.COMMON))
+        }
         if (a == K.STATIC || b == K.STATIC) {
             let other = if (a == K.STATIC) { b } else { a }
             return other == K.OVERRIDE || other == K.OPEN || other == K.OPERATOR || other == K.DEMODE ||
@@ -57,9 +80,9 @@ public struct ModifierRules {
         }
         if (a == K.FOREIGN || b == K.FOREIGN) {
             let other = if (a == K.FOREIGN) { b } else { a }
-            return other == K.UNSAFE || other == K.CONST || other == K.EXCLAVE || other == K.COMMON
+            return other == K.UNSAFE || other == K.CONST || other == K.EXCLAVE
         }
-        return (a == K.COMMON && b == K.SPECIFIC) || (a == K.SPECIFIC && b == K.COMMON)
+        return false
     }
 }
 
@@ -81,7 +104,8 @@ extend ParserCore {
         if (k == K.IDENTIFIER && text() == "platform") {
             let next = peek(1)
             return next == K.FUNC || next == K.LET || next == K.VAR || next == K.CLASS || next == K.STRUCT ||
-                next == K.INTERFACE || next == K.ENUM || next == K.PROP || next == K.INIT || ModifierRules.modifier(next)
+                next == K.INTERFACE || next == K.ENUM || next == K.PROP || next == K.INIT || next == K.CONST ||
+                ModifierRules.modifier(next)
         }
         return ModifierRules.modifier(k) || localModifier()
     }
@@ -103,7 +127,7 @@ extend ParserCore {
             if (!ModifierRules.allowed(mod, k, scope)) { errorAt(i, "modifier not allowed in this scope") }
             // Only distinct kinds enter this loop, bounded by the modifier vocabulary.
             for ((_, prior) in seen) {
-                if (ModifierRules.conflict(mod, prior, k)) { errorAt(i, "conflicting modifiers"); break }
+                if (ModifierRules.conflict(mod, prior, k, scope)) { errorAt(i, "conflicting modifiers"); break }
             }
             seen.add(mod.code, mod)
         }

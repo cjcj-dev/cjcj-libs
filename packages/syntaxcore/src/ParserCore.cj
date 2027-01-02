@@ -133,7 +133,7 @@ extend ParserCore {
         if (options.startFrom < 0 || (options.startFrom > 0 && k == K.END)) { error("invalid fragment start") }
         match (entry) {
             case File => file()
-            case Declaration => declaration(headerAllowed: true)
+            case Declaration => declaration(headerAllowed: true, importsAllowed: true)
             case Expression => expr(0); eat(K.SEMI)
             case Fragment => fragment()
             case Type => parseType()
