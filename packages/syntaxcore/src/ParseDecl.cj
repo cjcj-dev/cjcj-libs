@@ -14,9 +14,21 @@ extend ParserCore {
                 mods.read.add(all: prefix.read)
                 mods.arkTS = prefix.arkTS
             }
+            let inherited = mods.rows.size
             modifiers(mods)
             trailingAnnotations(mods, scope)
             if (localMode()) { modifiers(mods) }
+            // Keep a complete macro input opaque even when its prefix is illegal.
+            if (mods.rows.size > inherited && k == K.AT && !builtin() && !modalAhead()) {
+                let state = Checkpoint(this)
+                errorAt(mods.rows[inherited], "expected no modifier before macro call")
+                if (macroCall()) {
+                    finish()
+                    depth--
+                    return K.AT
+                }
+                rollback(state)
+            }
             let misplaced = builtin()
             if (misplaced) { error("expected declaration") }
             while (builtin()) { annotation(); modifiers(mods) }

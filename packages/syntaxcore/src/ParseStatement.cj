@@ -16,7 +16,8 @@ extend ParserCore {
         if (!eat(K.SEMI)) {
             let before = cursor.index
             while (builtin() && !annotatedLambda()) { annotation() }
-            if (k == K.LET || k == K.VAR || k == K.CONST || k == K.FUNC || statementModifier() ||
+            if (k == K.LET || k == K.VAR || k == K.CONST || k == K.FUNC || k == K.ENUM ||
+                modalAhead() || statementModifier() ||
                 (k == K.AT && !builtin() && annotatedDecl())) {
                 declaration(scope: K.FUNC, annotated: cursor.index > before)
             } else { expr(0) }

@@ -143,6 +143,11 @@ private func label(node: SyntaxKind): String {
         case FuncDecl => "func"
         case VarDecl => "var"
         case MainDecl => "main"
+        case Declaration => "decl"
+        case LocalMode => "mode"
+        case MacroCall => "invoke"
+        case TokenGroup => "group"
+        case ForeignBlock => "foreign"
         case PropDecl => "prop"
         case Modifiers => "mods"
         case PrimaryConstructor => "primary"
@@ -617,6 +622,34 @@ private func recoveredFile(code: String, expected: String, errors: Array<String>
     return true
 }
 
+private func localFunctions(): Bool {
+    let stmt = "(stmt(func(mode)(params)(block)))"
+    return recoveredFile("func outer() { @ local? func a() {}\n@ ~local func b() {} }",
+        "(func(params)(block" + stmt + stmt + "))", [])
+}
+
+private func nestedEnum(): Bool {
+    return recoveredFile("main() { enum E { A | B } }", "(main(params)(block(stmt(enum(members(case)(case))))))",
+        ["declaration not allowed in this scope"])
+}
+
+private func modifiedMacro(): Bool {
+    let call = "@Pass(func first(): Unit)"
+    let shape = "(decl(mods)(invoke(group(group))))"
+    let errors = ["expected no modifier before macro call"]
+    return recoveredFile("public " + call, shape, errors) && recoveredFile("foreign " + call, shape, errors) &&
+        recoveredFile("foreign { unsafe " + call + " }", "(foreign(members" + shape + "))", errors) &&
+        recoveredFile(call, "(decl(invoke(group(group))))", []) && clean("@Deprecated public func f() {}", E.File)
+}
+
+private func scopedConflicts(): Bool {
+    return ModifierRules.conflict(T.STATIC, T.OVERRIDE, T.FUNC) &&
+        ModifierRules.conflict(T.STATIC, T.OVERRIDE, T.FUNC, T.CLASS) &&
+        !ModifierRules.conflict(T.STATIC, T.OVERRIDE, T.FUNC, T.STRUCT) &&
+        !ModifierRules.conflict(T.OPEN, T.PRIVATE, T.FUNC) &&
+        ModifierRules.conflict(T.OPEN, T.PRIVATE, T.FUNC, T.CLASS)
+}
+
 private func classHeaderRecovery(): Bool {
     let cls = "(class(bounds(type(refType)))(members"
     let method = "(func(params)(type(primitive))(block))"
@@ -747,6 +780,9 @@ main(): Int64 {
         ("quote", { => clean("quote(let $x = $(value))", E.Expression) }),
         ("assembly", { => clean("asm(\"nop\", in(reg) v, options(nomem))", E.Expression) }),
         ("assembly lookahead", { => assemblyLookahead() }),
+        ("local function modes", localFunctions), ("nested enum recovery", nestedEnum),
+        ("modified macro recovery", modifiedMacro),
+        ("scoped conflicts", scopedConflicts),
         ("interop", { => clean("foreign { func f(x: Int64): Unit }", E.Declaration) })
     ]
     var failed = 0

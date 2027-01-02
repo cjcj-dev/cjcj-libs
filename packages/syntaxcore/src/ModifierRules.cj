@@ -54,7 +54,7 @@ public struct ModifierRules {
     }
 
     // The compiler checks each new modifier (a) against earlier modifiers (b).
-    internal static func conflict(a: K, b: K, decl: K, scope: K): Bool {
+    public static func conflict(a: TokenKind, b: TokenKind, decl: TokenKind, scope: TokenKind): Bool {
         if (a == b || (access(a) && access(b))) { return true }
         if (multiplatform(a) || multiplatform(b)) {
             if (multiplatform(a) && multiplatform(b)) { return true }
