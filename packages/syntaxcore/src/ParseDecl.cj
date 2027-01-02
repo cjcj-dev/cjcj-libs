@@ -168,9 +168,10 @@ extend ParserCore {
     }
 
     private func functionName(): Unit {
+        let op = cursor.combinedKind()
         if (eat(K.LSQUARE)) { expect(K.RSQUARE) }
         else if (eat(K.LPAREN)) { expect(K.RPAREN) }
-        else if (k == K.NOT || k == K.BITNOT || OperatorTable.precedence(k) > 0) { bump() }
+        else if (op == K.NOT || op == K.BITNOT || OperatorTable.precedence(op) > 0) { expect(op) }
         else { name() }
     }
 

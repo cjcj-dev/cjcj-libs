@@ -1,4 +1,5 @@
 import cjsyntax.*
+import std.collection.ArrayList
 
 private type T = TokenKind
 private type E = EntryPoint
@@ -533,6 +534,58 @@ private func joinedOperators(): Bool {
     return true
 }
 
+private func splitOperatorFile(code: String): ParseResult {
+    let stream = lex(Source(code))
+    let tokens = ArrayList<Token>()
+    // Leave gaps only in the origins, as in a caller's whitespace-free token stream.
+    for (i in 0..stream.size where stream.kind(i) != T.WHITESPACE) {
+        let t = stream.token(i)
+        if (t.kind == T.RSHIFT || t.kind == T.GE || t.kind == T.RSHIFT_ASSIGN) {
+            for (j in 0..t.raw.size) {
+                let pos = t.origin.begin + j
+                tokens.add(Token(if (t.raw[j] == b'>') { T.GT } else { T.ASSIGN }, t.raw[j..j + 1],
+                    origin: Span(t.origin.fileID, pos, pos + 1)))
+            }
+        } else { tokens.add(Token(t.kind, t.raw, origin: t.origin)) }
+    }
+    return parseTokens(tokens.toArray(), E.File)
+}
+
+private func splitOperatorName(code: String, second: T): Bool {
+    let r = splitOperatorFile(code)
+    if (!r.diagnostics.isEmpty() || r.nextInputOrdinal != r.stream.size - 1) { return false }
+    let expected = [T.GT, second, T.LPAREN]
+    var depth = 0
+    var row = -1
+    var seen = 0
+    for (e in r.events) {
+        if (depth == 0) {
+            if (let SyntaxKind.FuncDecl <- e.node) { depth = 1 }
+            continue
+        }
+        match (e.kind) {
+            case StartNode => depth++
+            case FinishNode => depth--
+            case EventKind.Token where row >= 0 =>
+                if (e.index != row + seen || e.tokenKind != expected[seen]) { return false }
+                if (e.tokenKind == T.LPAREN) { return true }
+                if (depth != 1) { return false }
+                seen++
+            case EventKind.Token where e.tokenKind == T.FUNC => row = e.index + 1
+            case _ => ()
+        }
+    }
+    return false
+}
+
+private func invalidOperatorNames(): Bool {
+    for (op in ["> =", "> >", ">>="]) {
+        let code = "class C { public operator func ${op}(rhs: Int64): Int64 { rhs } }"
+        if (!rejects(code, E.File) || splitOperatorFile(code).diagnostics.isEmpty()) { return false }
+    }
+    return true
+}
+
 private func importedHoles(): Bool {
     let t = Token(T.STRING_LITERAL, #""${a + b}""#)
     let r = parseTokens([t], E.Expression)
@@ -696,6 +749,8 @@ private func constraintRecovery(): Bool {
 }
 
 main(): Int64 {
+    let shift = "class C { public operator func >>(rhs: Int64): Int64 { rhs } }"
+    let comparison = "struct S { public operator func >=(rhs: S): Bool { true } }"
     let cases: Array<(String, () -> Bool)> = [
         ("parameter modifiers", parameterModifiers), ("parameter separators", parameterSeparators),
         ("macro parameter after ellipsis", { => expansion("...\ny: U", MacroScope.Parameters,
@@ -741,6 +796,10 @@ main(): Int64 {
         ("unicode escapes", escapes), ("delimiter width", rawWidth), ("lossless trivia", trivia),
         ("positions", positions), ("local modes", modal), ("structured tokens", structured),
         ("adjacent macro operators", joinedOperators), ("imported holes", importedHoles),
+        ("split operator func >>", { => splitOperatorName(shift, T.GT) }),
+        ("split operator func >=", { => splitOperatorName(comparison, T.ASSIGN) }),
+        ("operator names from text", { => clean(shift, E.File) && clean(comparison, E.File) }),
+        ("invalid operator names", invalidOperatorNames),
         ("macro parameter", macroParam), ("recovery", recovery),
         ("class header recovery", classHeaderRecovery), ("ellipsis recovery", ellipsisRecovery),
         ("modified method after ellipsis", { => memberAfterEllipsis("public func after(): Unit {}",
