@@ -131,6 +131,11 @@ private func compare(mode: String, code: String): Bool {
             case DiagKindRefactor.parse_unexpected_anno_on => "unexpected annotation on features"
             case DiagKindRefactor.parse_conflict_modifier => "conflicting modifiers"
             case DiagKindRefactor.parse_duplicate_modifier => "duplicate modifier"
+            case DiagKindRefactor.parse_illegal_modifier_in_scope => "modifier not allowed in this scope"
+            case DiagKindRefactor.parse_unexpected_cjmp_decl => "multiplatform declarations are disabled"
+            case DiagKindRefactor.parse_foreign_func_must_declare_return_type => "expected return type"
+            case DiagKindRefactor.parse_foreign_function_with_body => "unexpected function body"
+            case DiagKindRefactor.parse_invalid_overloaded_operator => "invalid overloaded operator"
             case DiagKindRefactor.parse_cjmp_in_common_ctor_required => "common type requires a constructor"
             case DiagKindRefactor.parse_expected_character =>
                 if (errors[i].GetErrorMessage().contains("<NL>")) { "expected newline or semicolon" } else { "expected ','" }
@@ -186,10 +191,7 @@ private func sameRepeats(code: String): Bool {
 
 // Only compare modifier collisions here: bodies, initializers and implementations
 // have independent requirements that depend on the particular modifier pair.
-private func modifierPairs(): Int64 {
-    let mods = [Mod.CONST, Mod.STATIC, Mod.PUBLIC, Mod.PRIVATE, Mod.INTERNAL, Mod.PROTECTED, Mod.OVERRIDE,
-        Mod.REDEF, Mod.ABSTRACT, Mod.SEALED, Mod.OPEN, Mod.FOREIGN, Mod.INOUT, Mod.MUT, Mod.UNSAFE,
-        Mod.OPERATOR, Mod.COMMON, Mod.SPECIFIC, Mod.EXCLAVE, Mod.DEMODE]
+private func modifierPairs(mods: Array<Mod>): Int64 {
     let scopes = [(ScopeKind.TOPLEVEL, "", ""), (ScopeKind.CLASS_BODY, "class C { ", " }"),
         (ScopeKind.STRUCT_BODY, "struct C { ", " }"), (ScopeKind.INTERFACE_BODY, "interface I { ", " }"),
         (ScopeKind.ENUM_BODY, "enum E { A; ", " }"), (ScopeKind.EXTEND_BODY, "extend C { ", " }"),
@@ -213,7 +215,7 @@ private func modifierPairs(): Int64 {
         }
     }
     for ((scope, prefix, suffix) in scopes) {
-        // Function bodies read other modifiers as the start of an expression.
+        // Restrict local repeats to modifiers allowed on the declaration under test.
         let local = if (let ScopeKind.FUNC_BODY <- scope) { true } else { false }
         for ((kind, decl) in declarations) {
             for (mod in mods where !local || IsModifierAllowed(kind, scope, mod)) {
@@ -307,7 +309,13 @@ main(): Int64 {
         ("common", "private common class C {}"), ("common", "common interface I {}"),
         ("common", "class C {}"), ("platform", "specific class C {}"), ("platform", "specific foreign { class C {} }"),
         ("platform", "common class C { specific func f() {} }"),
-        ("file", "func f() { unsafe @Deprecated func g() {} }"), ("file", "func f() { unsafe @OverflowWrapping func g() {} }"),
+        ("file", "func f() { public\n@Deprecated let g = 1 }"), ("file", "func f() { foreign @Deprecated func g(): Unit }"),
+        ("platform", "func f() { specific @Deprecated func g() {} }"), ("file", "func f() { operator @Deprecated func +() {} }"),
+        ("file", "func f() { private static @Frozen func g() {} }"), ("file", "func f() { @Frozen public @Deprecated func g() {} }"),
+        ("file", "func f() { open func g() {} }"), ("file", "func f() { open + 1 }"), ("file", "func f() { public }"),
+        ("file", "func f() { private(); protected.x; common[0]; specific = 1 }"),
+        ("file", #"func f() { "${common}" }"#),
+        ("file", "func f() { unsafe @OverflowWrapping func g() {} }"),
         ("file", "func f() { unsafe @When[x == \"y\"] func g() {} }"), ("file", "func f() { unsafe @Deprecated unsafe func g() {} }"),
         ("file", "public @Deprecated func g() {}"), ("file", "public\n@Deprecated\nfunc g() {}"),
         ("file", "unsafe public @Deprecated @Frozen func g() {}"), ("file", "private public @Deprecated func g() {}"),
@@ -327,6 +335,12 @@ main(): Int64 {
     for ((mode, code) in cases) {
         if (!compare(mode, code)) { failed++ }
     }
-    println("comparisons=${cases.size} failed=${failed}")
-    return failed + modifierPairs()
+    let modifiers = [Mod.CONST, Mod.STATIC, Mod.PUBLIC, Mod.PRIVATE, Mod.INTERNAL, Mod.PROTECTED, Mod.OVERRIDE,
+        Mod.REDEF, Mod.ABSTRACT, Mod.SEALED, Mod.OPEN, Mod.FOREIGN, Mod.INOUT, Mod.MUT, Mod.UNSAFE,
+        Mod.OPERATOR, Mod.COMMON, Mod.SPECIFIC, Mod.EXCLAVE, Mod.DEMODE]
+    for (mod in modifiers) {
+        if (!compare("file", "func f() { ${TokenKindLiteral(mod)} @Deprecated func g() {} }")) { failed++ }
+    }
+    println("comparisons=${cases.size + modifiers.size} failed=${failed}")
+    return failed + modifierPairs(modifiers)
 }

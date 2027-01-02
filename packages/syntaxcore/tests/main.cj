@@ -418,7 +418,9 @@ private func repeatedModifiers(): Bool {
 
 private func annotationOrder(): Bool {
     let message = "expected no modifier before annotation"
-    for ((code, at) in [("func f() { unsafe @Deprecated func g() {} }", 11), ("public @Deprecated func g() {}", 0),
+    for ((code, at) in [("func f() { public @Deprecated func g() {} }", 11), ("func f() { const @Deprecated func g() {} }", 11),
+        ("func f() { private static @Frozen func g() {} }", 11), ("func f() { public\n@Deprecated let g = 1 }", 11),
+        ("func f() { unsafe @Deprecated func g() {} }", 11), ("public @Deprecated func g() {}", 0),
         ("public static @Frozen func g() {}", 0), ("class C { public @Deprecated func f() {} }", 10),
         ("interface I { static @Deprecated func f(): T }", 14), ("extend T { public @Deprecated func f() {} }", 11),
         ("func f() { unsafe @When[x == \"y\"] func g() {} }", 11), ("public unsafe @JSExport func g() {}", 0),
@@ -438,6 +440,14 @@ private func annotationOrder(): Bool {
         clean("func f() { @OverflowWrapping { => 1 } }", E.File) && clean("@When[x == \"y\"] public func g() {}", E.File) &&
         clean("@M @Deprecated public func g() {}", E.File) && clean("public @JSExport func g() {}", E.File) &&
         clean("foreign { @Deprecated func f(): Unit }", E.File) && clean("@M public @Deprecated func g() {}", E.MacroNodes)
+}
+
+private func contextualStatements(): Bool {
+    for (word in ["public", "private", "protected", "internal", "open", "override", "redef", "abstract", "sealed",
+        "common", "specific"]) {
+        if (!clean("func f() { ${word} + 1; ${word}(); ${word}.x; ${word} }", E.File)) { return false }
+    }
+    return clean("public", E.Statement) && clean(#""${common}""#, E.Expression) && clean("func f() { unsafe { 1 } }", E.File)
 }
 
 private func commonConstructors(): Bool {
@@ -601,7 +611,8 @@ main(): Int64 {
             rejects("features { x.y }\nfeatures { x.z }", E.File) && rejects("features { x.y }", E.Declaration) }),
         ("multiplatform members", multiPlatformMembers), ("foreign modifiers", foreignModifiers),
         ("foreign blocks", foreignBlocks), ("repeated modifiers", repeatedModifiers),
-        ("annotation order", annotationOrder), ("common constructors", commonConstructors),
+        ("annotation order", annotationOrder), ("contextual statements", contextualStatements),
+        ("common constructors", commonConstructors),
         ("pattern", { => clean("Some((a, _: Int64))", E.Pattern) }),
         ("statement", { => clean("if (let Some(x) <- y) { return x }", E.Statement) }),
         ("parameter", { => clean("x!: Int64 = 1", E.Parameter) }),

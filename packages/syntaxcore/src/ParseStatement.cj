@@ -16,13 +16,25 @@ extend ParserCore {
         if (!eat(K.SEMI)) {
             let before = cursor.index
             while (builtin() && !annotatedLambda()) { annotation() }
-            if (k == K.LET || k == K.VAR || k == K.CONST || k == K.FUNC || (k == K.UNSAFE && peek(1) != K.LCURL) ||
-                localModifier() || (k == K.AT && !builtin() && annotatedDecl())) {
+            if (k == K.LET || k == K.VAR || k == K.CONST || k == K.FUNC || statementModifier() ||
+                (k == K.AT && !builtin() && annotatedDecl())) {
                 declaration(scope: K.FUNC, annotated: cursor.index > before)
             } else { expr(0) }
             eat(K.SEMI)
         }
         finish()
+    }
+
+    private func statementModifier(): Bool {
+        if (!ModifierRules.modifier(k)) { return localModifier() }
+        if (k == K.UNSAFE) { return peek(1) != K.LCURL }
+        if (!TokenSpec.contextual(k)) { return true }
+        let next = peek(1)
+        // Interpolation streams end just before their closing brace.
+        if (next == K.END) { return false }
+        // Operators and delimiters precede WILDCARD in compiler token order.
+        // Only '@' and '~' can continue a declaration prefix in that range.
+        return next.code >= K.WILDCARD.code || next == K.AT || next == K.BITNOT
     }
 
     func block(): Unit {

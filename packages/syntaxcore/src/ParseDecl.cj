@@ -52,15 +52,22 @@ extend ParserCore {
                 variable(scope, mods)
             } else if (op == K.FUNC || op == K.MACRO || op == K.MAIN) {
                 retag(m, if (op == K.MAIN) { S.MainDecl } else if (op == K.MACRO) { S.MacroDecl } else { S.FuncDecl })
-                let external = scope == K.FOREIGN || mods.has(K.FOREIGN)
+                bump()
+                // The compiler still checks the signature of an illegal local foreign or operator function.
+                var foreignRow = -1
+                if (scope == K.FUNC && op == K.FUNC) {
+                    for (i in mods.rows where input.kind(i) == K.FOREIGN) { foreignRow = i; break }
+                    if (mods.read.contains(K.OPERATOR.code) && isName(k)) { error("invalid overloaded operator") }
+                }
+                let external = scope == K.FOREIGN || mods.has(K.FOREIGN) || foreignRow >= 0
                 let intrinsic = hasAnnotation(m, "Intrinsic")
                 // A bodyless class or interface method is implicitly abstract.
                 let unimplemented = scope == K.INTERFACE || scope == K.CLASS || commonDecl ||
                     (scope == K.SENTINEL && mods.has(K.ABSTRACT))
-                bump()
                 if (op != K.MAIN) { functionName() }
                 if (op == K.FUNC) {
-                    signature(optional: unimplemented || external || intrinsic, external: external, intrinsic: intrinsic)
+                    signature(optional: unimplemented || external || intrinsic, external: external, intrinsic: intrinsic,
+                        foreignRow: foreignRow)
                 } else { signature() }
             } else if (op == K.CLASS || op == K.INTERFACE || op == K.STRUCT || op == K.ENUM || op == K.EXTEND) {
                 nominal(m, op, mods)
@@ -155,7 +162,8 @@ extend ParserCore {
         else { name() }
     }
 
-    func signature(optional!: Bool = false, external!: Bool = false, intrinsic!: Bool = false, kind!: K = K.FUNC): Unit {
+    func signature(optional!: Bool = false, external!: Bool = false, intrinsic!: Bool = false, kind!: K = K.FUNC,
+        foreignRow!: Int64 = -1): Unit {
         let primary = kind == K.IDENTIFIER
         let ctor = primary || kind == K.INIT || kind == K.BITNOT
         if (k == K.LT) { typeArgs(true) }
@@ -170,11 +178,12 @@ extend ParserCore {
             parseType()
         }
         constraints()
+        if (!typed && foreignRow >= 0) { errorAt(foreignRow, "expected return type") }
         if (k == K.LCURL) {
             if (external || intrinsic) { error("unexpected function body") }
             block()
         } else if (!optional) { missing(K.LCURL, "expected function body") }
-        else if (!typed && !ctor && !intrinsic) { missing(K.COLON, "expected return type") }
+        else if (!typed && !ctor && !intrinsic && foreignRow < 0) { missing(K.COLON, "expected return type") }
     }
 
     private func nominal(m: Int64, op: K, mods: DeclModifiers): Unit {

@@ -124,7 +124,8 @@ extend ParserCore {
         if (TokenSpec.contextual(k) && (peek(1) == K.LPAREN || peek(1) == K.LCURL)) { return false }
         if (k == K.CONST) {
             let next = peek(1)
-            return next == K.CONST || next == K.FUNC || next == K.INIT || (isName(next) && peek(2) == K.LPAREN) ||
+            return next == K.AT || next == K.CONST || next == K.FUNC || next == K.INIT ||
+                (isName(next) && peek(2) == K.LPAREN) ||
                 (ModifierRules.modifier(next) && peek(2) != K.ASSIGN && peek(2) != K.COLON)
         }
         if (k == K.FOREIGN && peek(1) == K.LCURL) { return false }
@@ -159,6 +160,12 @@ extend ParserCore {
         if (k == K.FOREIGN) { readModifier(mods); return }
         if (TokenSpec.contextual(k) && peek(1) == K.LCURL) { return }
         if (k == K.CONST) { readModifier(mods) }
+        // The compiler reports disabled multiplatform syntax on the file before checking local scope.
+        if (scope == K.FUNC && !options.compileCommon && !options.compilePlatform &&
+            (mods.read.contains(K.COMMON.code) || mods.read.contains(K.SPECIFIC.code))) {
+            errorAt(0, "multiplatform declarations are disabled")
+            return
+        }
         let js = hasAnnotation(marker, "JS")
         let seen = mods.kinds
         for (i in mods.rows) {
