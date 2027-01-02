@@ -42,6 +42,10 @@ extend ParserCore {
 
     func missing(expected: K, message: String): Unit {
         error(message)
+        missingToken(expected)
+    }
+
+    func missingToken(expected: K): Unit {
         events.add(ParseEvent(EventKind.Missing, S.Invalid, cursor.index, tokenKind: expected, offset: cursor.part))
     }
 

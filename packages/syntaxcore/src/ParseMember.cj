@@ -2,6 +2,22 @@ package cjsyntax
 
 extend ParserCore {
     func members(owner: K, mods: DeclModifiers): Unit {
+        if (owner == K.CLASS && k != K.LCURL) {
+            error("expected '{'")
+            // A malformed inheritance list can still have a body. Never use
+            // the following declaration's opening brace as the class body.
+            while (k != K.LCURL && k != K.RCURL && k != K.END && k != K.SEMI &&
+                k != K.AT && k != K.IMPORT && k != K.PACKAGE && !declarationAhead()) {
+                if (k == K.IDENTIFIER && text() == "globalAsm" && peek(1) == K.LPAREN) { break }
+                bump()
+            }
+            if (k != K.LCURL) {
+                start(S.MemberList)
+                missingToken(K.LCURL)
+                finish()
+                return
+            }
+        }
         start(S.MemberList)
         expect(K.LCURL)
         if (owner == K.ENUM) { enumCases() }

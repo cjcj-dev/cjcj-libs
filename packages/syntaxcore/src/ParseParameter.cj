@@ -28,7 +28,15 @@ extend ParserCore {
                 if (complete) { break }
             }
         }
-        if (!complete && !eat(K.ELLIPSIS)) {
+        if (!complete && eat(K.ELLIPSIS)) {
+            // Keep the stray name and its type in this parameter so the
+            // closing parenthesis and return type stay with the signature.
+            if (isName(k)) {
+                error("expected ')'")
+                bump()
+                if (eat(K.COLON)) { parseType() }
+            }
+        } else if (!complete) {
             parameterModifiers(primary)
             let member = k == K.LET || k == K.VAR
             if (member) {

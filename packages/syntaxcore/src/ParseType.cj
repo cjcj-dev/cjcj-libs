@@ -106,7 +106,14 @@ extend ParserCore {
         if (k != K.WHERE) { return }
         start(S.Constraints)
         bump()
-        do { name(); bounds() } while (eat(K.COMMA) && k != K.LCURL)
+        do {
+            // A reserved type name before '<:' occupies the name slot, not
+            // the first bound. Preserve the missing identifier for consumers.
+            let invalidName = (primitive(k) || k == K.THISTYPE) && peek(1) == K.UPPERBOUND
+            name()
+            if (invalidName) { bump() }
+            bounds()
+        } while (eat(K.COMMA) && k != K.LCURL)
         finish()
     }
 }

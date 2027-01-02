@@ -125,6 +125,11 @@ private func malformedDeclarations(): Bool {
 private func label(node: SyntaxKind): String {
     match (node) {
         case Root => "root"
+        case File => "file"
+        case GlobalAsm => "globalAsm"
+        case Bounds => "bounds"
+        case Constraints => "constraints"
+        case TypeParameters => "typeParams"
         case MacroNodes => "nodes"
         case ClassDecl => "class"
         case StructDecl => "struct"
@@ -178,8 +183,7 @@ private func label(node: SyntaxKind): String {
 }
 
 // Compare the full ordered tree, not just token coverage or the presence of a node.
-private func tree(code: String, entry: E, expected: String, opts!: ParserOptions = ParserOptions()): Bool {
-    let r = parseText(Source(code), entry, options: opts)
+private func nodeTree(r: ParseResult): String {
     let shape = StringBuilder()
     for (e in r.events) {
         match (e.kind) {
@@ -188,9 +192,15 @@ private func tree(code: String, entry: E, expected: String, opts!: ParserOptions
             case _ => ()
         }
     }
+    return shape.toString()
+}
+
+private func tree(code: String, entry: E, expected: String, opts!: ParserOptions = ParserOptions()): Bool {
+    let r = parseText(Source(code), entry, options: opts)
+    let shape = nodeTree(r)
     if (!r.diagnostics.isEmpty() || r.nextInputOrdinal != r.stream.ordinal(r.stream.size - 1) ||
-        shape.toString() != "(root" + expected + ")") {
-        println("${code}: ${shape.toString()}, diagnostics=${r.diagnostics.size}")
+        shape != "(root" + expected + ")") {
+        println("${code}: ${shape}, diagnostics=${r.diagnostics.size}")
         return false
     }
     return true
@@ -553,6 +563,69 @@ private func recovery(): Bool {
     return missing && error && recovered && r.diagnostics[0].span.begin == 4 && r.diagnostics[0].span.fileID == 7
 }
 
+private func recoveredFile(code: String, expected: String, errors: Array<String>, missing!: Array<T> = []): Bool {
+    let parsed = parseText(Source(code), E.File)
+    let tokens = Array<Token>(parsed.stream.size, {i => parsed.stream.token(i)})
+    for (r in [parsed, parseTokens(tokens, E.File)]) {
+        let shape = nodeTree(r)
+        if (shape != "(root(file" + expected + "))" || r.diagnostics.size != errors.size) {
+            println("${code}: ${shape}, diagnostics=${r.diagnostics.size}")
+            return false
+        }
+        for (i in 0..errors.size where r.diagnostics[i].message != errors[i]) { return false }
+        // These fixtures have no split operators. Recovery must retain every row exactly once.
+        var row = 0
+        var absent = 0
+        for (e in r.events) {
+            if (let EventKind.Token <- e.kind) {
+                if (e.index != row) { return false }
+                row++
+            } else if (let EventKind.Missing <- e.kind) {
+                if (absent >= missing.size || e.tokenKind != missing[absent]) { return false }
+                absent++
+            }
+        }
+        if (absent != missing.size || row != r.stream.size - 1 || r.nextInputOrdinal != r.stream.ordinal(row)) {
+            return false
+        }
+    }
+    return true
+}
+
+private func classHeaderRecovery(): Bool {
+    let cls = "(class(bounds(type(refType)))(members"
+    let method = "(func(params)(type(primitive))(block))"
+    let after = "\nfunc after(): Unit {}"
+    for (header in ["class C <: A, B", "class C <: A B", "class C <: A,\nB, C"]) {
+        if (!recoveredFile(header + after, cls + "))" + method, ["expected '{'"], missing: [T.LCURL]) ||
+            !recoveredFile(header + " { func f(): Unit {} }" + after, cls + method + "))" + method,
+                ["expected '{'"]) ||
+            !recoveredFile(header + " {", cls + "))", ["expected '{'", "expected '}'"], missing: [T.RCURL])) {
+            return false
+        }
+    }
+    return recoveredFile("class C\npublic func f() {}", "(class(members))(func(mods)(params)(block))",
+        ["expected '{'"], missing: [T.LCURL]) &&
+        recoveredFile("class C\nglobalAsm(\"nop\")", "(class(members))(globalAsm)", ["expected '{'"], missing: [T.LCURL])
+}
+
+private func ellipsisRecovery(): Bool {
+    let methods = "(func(params(param(type(primitive))))(type(primitive)))(func(params)(type(primitive))(block))"
+    return recoveredFile("class H {\nfunc f(...x: Int64): Unit\nfunc after(): Unit {}\n}",
+        "(class(members" + methods + "))", ["expected ')'"]) &&
+        recoveredFile("func f(...x: Int64, y: Int64): Unit {}",
+            "(func(params(param(type(primitive)))(param(type(primitive))))(type(primitive))(block))", ["expected ')'"]) &&
+        clean("foreign { func f(x: Int64, ...): Unit }", E.File)
+}
+
+private func constraintRecovery(): Bool {
+    let expected = "(func(typeParams)(params)(type(primitive))(constraints" + "(bounds(type(primitive)))" * 4 + ")(block))"
+    return recoveredFile("func f<T>(): Unit where This <: Int64, T <: Int64, Unit <: Int64, T <: Int64 {}",
+        expected, ["expected identifier", "expected identifier"], missing: [T.IDENTIFIER, T.IDENTIFIER]) &&
+        recoveredFile("func f<T>(): Unit where `This` <: Int64, T <: Int64, `Unit` <: Int64, T <: Int64 {}",
+            expected, [])
+}
+
 main(): Int64 {
     let cases: Array<(String, () -> Bool)> = [
         ("parameter modifiers", parameterModifiers), ("parameter separators", parameterSeparators),
@@ -598,6 +671,8 @@ main(): Int64 {
         ("positions", positions), ("local modes", modal), ("structured tokens", structured),
         ("adjacent macro operators", joinedOperators), ("imported holes", importedHoles),
         ("macro parameter", macroParam), ("recovery", recovery),
+        ("class header recovery", classHeaderRecovery), ("ellipsis recovery", ellipsisRecovery),
+        ("constraint recovery", constraintRecovery),
         ("nested generics", { => clean("Array<Array<Int64>>", E.Type) }),
         ("generic rollback", { => clean("a < b ?? c", E.Expression) && clean("a < (b >> c)", E.Expression) }),
         ("hex float", numbers), ("malformed tokens", malformedTokens), ("malformed expressions", malformedExpressions),
