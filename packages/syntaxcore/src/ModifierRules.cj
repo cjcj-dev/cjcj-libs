@@ -105,6 +105,8 @@ internal class DeclModifiers {
     // Every kind read so far, including a foreign block prefix and invalid modifiers.
     let read = HashSet<Int64>()
     var arkTS = false
+    var annotated = false
+    var macroInput = false
     var name = 0
     var constructed = false
     var mismatched = false

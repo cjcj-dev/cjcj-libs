@@ -14,10 +14,11 @@ extend ParserCore {
     func statement(): Unit {
         start(S.Statement)
         if (!eat(K.SEMI)) {
+            let before = cursor.index
             while (builtin() && !annotatedLambda()) { annotation() }
             if (k == K.LET || k == K.VAR || k == K.CONST || k == K.FUNC || (k == K.UNSAFE && peek(1) != K.LCURL) ||
                 localModifier() || (k == K.AT && !builtin() && annotatedDecl())) {
-                declaration(scope: K.FUNC)
+                declaration(scope: K.FUNC, annotated: cursor.index > before)
             } else { expr(0) }
             eat(K.SEMI)
         }

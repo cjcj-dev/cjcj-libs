@@ -33,6 +33,8 @@ public class ParserCore {
     var emitted = 0
     var depth = 0
     var trailing = true
+    // Macros in expanded nodes are custom annotations.
+    var expanding = false
 
     public init(input: TokenStream, options: ParserOptions) {
         this.input = input

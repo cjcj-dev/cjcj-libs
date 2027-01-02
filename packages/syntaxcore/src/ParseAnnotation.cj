@@ -37,10 +37,14 @@ extend ParserCore {
     }
 
     // A parenthesized macro invocation supplies the whole declaration.
-    func annotations(): Bool {
+    func annotations(mods!: DeclModifiers = DeclModifiers()): Bool {
         while (k == K.AT || k == K.AT_EXCL) {
             if (modalAhead()) { break }
-            if (builtin() || k == K.AT_EXCL) { annotation() } else if (macroCall()) { return true }
+            if (builtin()) { annotation(); mods.annotated = true }
+            else if (k == K.AT_EXCL) { annotation() }
+            else if (macroCall()) { return true }
+            else if (expanding) { mods.annotated = true }
+            else { mods.macroInput = true }
         }
         return false
     }

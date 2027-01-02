@@ -416,6 +416,30 @@ private func repeatedModifiers(): Bool {
     return true
 }
 
+private func annotationOrder(): Bool {
+    let message = "expected no modifier before annotation"
+    for ((code, at) in [("func f() { unsafe @Deprecated func g() {} }", 11), ("public @Deprecated func g() {}", 0),
+        ("public static @Frozen func g() {}", 0), ("class C { public @Deprecated func f() {} }", 10),
+        ("interface I { static @Deprecated func f(): T }", 14), ("extend T { public @Deprecated func f() {} }", 11),
+        ("func f() { unsafe @When[x == \"y\"] func g() {} }", 11), ("public unsafe @JSExport func g() {}", 0),
+        ("@!Frozen public @Deprecated func g() {}", 9)]) {
+        var found = 0
+        for (d in parseText(Source(code), E.File).diagnostics where d.message == message && d.span.begin == at) { found++ }
+        if (found != 1) { return false }
+    }
+    // Macro input and foreign block members have one annotation list. Other declarations have two.
+    for (code in ["@M public @Deprecated func g() {}", "@Deprecated @M public @Frozen func g() {}",
+        "func f() { @M unsafe @Deprecated func g() {} }", "foreign { unsafe @Deprecated func f(): Unit }",
+        "foreign { @C unsafe @Deprecated func f(): Unit }", "@Deprecated public @Frozen unsafe @Intrinsic func g(): T"]) {
+        if (!rejects(code, E.File)) { return false }
+    }
+    return clean("func f() { @Deprecated unsafe func g() {} }", E.File) && clean("@Deprecated public @Frozen func g() {}", E.File) &&
+        clean("func f() { @Deprecated unsafe @Frozen func g() {} }", E.File) && clean("@OverflowWrapping { => 1 }", E.Fragment) &&
+        clean("func f() { @OverflowWrapping { => 1 } }", E.File) && clean("@When[x == \"y\"] public func g() {}", E.File) &&
+        clean("@M @Deprecated public func g() {}", E.File) && clean("public @JSExport func g() {}", E.File) &&
+        clean("foreign { @Deprecated func f(): Unit }", E.File) && clean("@M public @Deprecated func g() {}", E.MacroNodes)
+}
+
 private func commonConstructors(): Bool {
     for (opts in [ParserOptions(compileCommon: true), ParserOptions(compilePlatform: true)]) {
         for (kind in ["class", "struct"]) {
@@ -577,7 +601,7 @@ main(): Int64 {
             rejects("features { x.y }\nfeatures { x.z }", E.File) && rejects("features { x.y }", E.Declaration) }),
         ("multiplatform members", multiPlatformMembers), ("foreign modifiers", foreignModifiers),
         ("foreign blocks", foreignBlocks), ("repeated modifiers", repeatedModifiers),
-        ("common constructors", commonConstructors),
+        ("annotation order", annotationOrder), ("common constructors", commonConstructors),
         ("pattern", { => clean("Some((a, _: Int64))", E.Pattern) }),
         ("statement", { => clean("if (let Some(x) <- y) { return x }", E.Statement) }),
         ("parameter", { => clean("x!: Int64 = 1", E.Parameter) }),

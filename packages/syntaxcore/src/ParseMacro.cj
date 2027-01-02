@@ -37,6 +37,7 @@ extend ParserCore {
 
     func macroNodes(): Unit {
         start(S.MacroNodes)
+        expanding = true
         match (options.macroScope) {
             case TopLevel => expandedItems(K.PACKAGE)
             case ClassBody => expandedItems(K.CLASS)

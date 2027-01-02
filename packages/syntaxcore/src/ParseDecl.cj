@@ -2,22 +2,26 @@ package cjsyntax
 
 extend ParserCore {
     func declaration(scope!: K = K.SENTINEL, headerAllowed!: Bool = false,
-        importsAllowed!: Bool = false, parent!: Option<DeclModifiers> = None): K {
+        importsAllowed!: Bool = false, parent!: Option<DeclModifiers> = None, annotated!: Bool = false): K {
         if (!enter()) { return K.ILLEGAL }
         let m = start(S.Declaration)
         var op = K.AT
-        if (!annotations()) {
-            let mods = DeclModifiers()
+        let mods = DeclModifiers()
+        mods.annotated = annotated
+        if (!annotations(mods: mods)) {
             if (scope == K.FOREIGN && let Some(prefix) <- parent) {
                 mods.rows.add(all: prefix.rows)
                 mods.read.add(all: prefix.read)
                 mods.arkTS = prefix.arkTS
             }
             modifiers(mods)
+            trailingAnnotations(mods, scope)
             if (localMode()) { modifiers(mods) }
+            let misplaced = builtin()
+            if (misplaced) { error("expected declaration") }
             while (builtin()) { annotation(); modifiers(mods) }
             mods.arkTS = mods.arkTS || hasAnnotation(m, "ArkTS")
-            checkModifiers(mods, scope, m)
+            if (!misplaced) { checkModifiers(mods, scope, m) }
             op = k
             let commonDecl = mods.has(K.COMMON)
             if (scope != K.FOREIGN && let Some(outer) <- parent) {
@@ -83,6 +87,34 @@ extend ParserCore {
         finish()
         depth--
         return op
+    }
+
+    // Annotations precede modifiers. An annotated declaration may repeat both lists once,
+    // except in macro input and foreign blocks. Wasm exports may follow access modifiers.
+    private func trailingAnnotations(mods: DeclModifiers, scope: K): Unit {
+        if (scope == K.FOREIGN || mods.macroInput) { return }
+        let exported = exportAhead(mods)
+        if (exported && scope == K.PACKAGE) {
+            while (builtin()) { annotation() }
+            modifiers(mods)
+            mods.annotated = true
+        }
+        if (!builtin()) { return }
+        if (!mods.annotated && !exported && !mods.rows.isEmpty()) {
+            errorAt(mods.rows[0], "expected no modifier before annotation")
+        }
+        while (builtin()) { annotation() }
+        modifiers(mods)
+    }
+
+    private func exportAhead(mods: DeclModifiers): Bool {
+        if (k != K.AT) { return false }
+        let word = input.raw(peekIndex(1))
+        if (word != "JS" && word != "JSExport") { return false }
+        for (i in mods.rows) {
+            if (!ModifierRules.access(input.kind(i))) { return false }
+        }
+        return true
     }
 
     private func allowedIn(scope: K, op: K): Bool {

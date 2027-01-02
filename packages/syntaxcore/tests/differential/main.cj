@@ -63,7 +63,7 @@ private func compare(mode: String, code: String): Bool {
     let opts = GlobalOptions()
     if (mode == "common") { opts.outputMode = OutputMode.CHIR }
     if (mode == "platform") { opts.commonPartCjos.add("common.cjo") }
-    p.SetCompileOptions(opts)
+    p.SetWasmJsInteropEnabled(mode == "wasm").SetCompileOptions(opts)
     var entry = EntryPoint.File
     var scope = MacroScope.Parameters
     var expected = ""
@@ -120,7 +120,9 @@ private func compare(mode: String, code: String): Bool {
     for (i in 0..errors.size) {
         let pos = errors[i].GetBegin()
         let message = match (errors[i].rKind) {
-            case DiagKindRefactor.parse_expected_no_modifier => "only member parameters may have modifiers"
+            case DiagKindRefactor.parse_expected_no_modifier =>
+                if (errors[i].GetErrorMessage().contains("annotation")) { "expected no modifier before annotation" }
+                else { "only member parameters may have modifiers" }
             case DiagKindRefactor.parse_expected_decl =>
                 if (errors[i].GetErrorMessage().contains("features")) { "features must appear first in the file" }
                 else if (errors[i].GetErrorMessage().contains("import")) { "imports must precede declarations" }
@@ -304,7 +306,23 @@ main(): Int64 {
         ("common", "common class C { @M init() {} }"), ("common", "common class C { @Deprecated init() {} }"),
         ("common", "private common class C {}"), ("common", "common interface I {}"),
         ("common", "class C {}"), ("platform", "specific class C {}"), ("platform", "specific foreign { class C {} }"),
-        ("platform", "common class C { specific func f() {} }")]
+        ("platform", "common class C { specific func f() {} }"),
+        ("file", "func f() { unsafe @Deprecated func g() {} }"), ("file", "func f() { unsafe @OverflowWrapping func g() {} }"),
+        ("file", "func f() { unsafe @When[x == \"y\"] func g() {} }"), ("file", "func f() { unsafe @Deprecated unsafe func g() {} }"),
+        ("file", "public @Deprecated func g() {}"), ("file", "public\n@Deprecated\nfunc g() {}"),
+        ("file", "unsafe public @Deprecated @Frozen func g() {}"), ("file", "private public @Deprecated func g() {}"),
+        ("file", "public @Deprecated class C {}"), ("file", "public @Deprecated let x = 1"),
+        ("file", "foreign @C func f(): Unit"), ("platform", "specific @Deprecated func g() {}"),
+        ("file", "class C { static public @Deprecated func f() {} }"), ("file", "class C { public @Deprecated init() {} }"),
+        ("file", "struct S { public @Deprecated func f() {} }"), ("file", "enum E { A; public @Deprecated func f() {} }"),
+        ("wasm", "public unsafe @JSExport func g(): Unit {}"), ("wasm", "foreign @JS[\"x\"] func g(): Unit"),
+        ("file", "func f() { @Deprecated unsafe func g() {} }"), ("file", "func f() { @Deprecated unsafe @Frozen func g() {} }"),
+        ("file", "func f() { @When[x == \"y\"] unsafe func g() {} }"), ("file", "func f() { @OverflowWrapping { => 1 } }"),
+        ("file", "func f() { unsafe { 1 } }"), ("file", "@Deprecated public func g() {}"),
+        ("file", "@Deprecated public @Frozen func g() {}"), ("file", "@When[x == \"y\"] public func g() {}"),
+        ("file", "class C { @Deprecated public @Frozen func f() {} }"), ("file", "foreign { @Deprecated func f(): Unit }"),
+        ("wasm", "public @JSExport func g(): Unit {}"), ("wasm", "public @JSExport unsafe @Deprecated func g(): Unit {}"),
+        ("wasm", "public @JS[\"x\"] foreign func g(): Unit")]
     var failed = 0
     for ((mode, code) in cases) {
         if (!compare(mode, code)) { failed++ }
