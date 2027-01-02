@@ -25,7 +25,7 @@ extend Lexer {
         if (pos == text.size) { diagnose(start, "incomplete escape"); return "" }
         let c = text[pos]
         pos += utfWidth(c)
-        if (!byteLiteral && c == b'u' && at(0) == b'{') {
+        if (c == b'u' && at(0) == b'{') {
             pos++
             let first = pos
             var cp = 0u32
@@ -34,6 +34,7 @@ extend Lexer {
                 pos++
             }
             if (pos > first && at(0) == b'}' && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff)) {
+                if (byteLiteral && pos - first > 2) { diagnose(start, "too many digits in byte escape") }
                 pos++
                 return Rune(cp).toString()
             }

@@ -1,5 +1,7 @@
 package cjsyntax
 
+import std.collection.*
+
 public struct ModifierRules {
     public static func modifier(k: TokenKind): Bool {
         (k.code >= K.STATIC.code && k.code <= K.OPERATOR.code) || k == K.COMMON || k == K.SPECIFIC ||
@@ -68,7 +70,7 @@ extend ParserCore {
         return next == K.VAR || next == K.LET || next == K.FUNC || next == K.INIT || next == K.CONST || ModifierRules.modifier(next)
     }
 
-    private func modifierAhead(): Bool {
+    func modifierAhead(): Bool {
         if (TokenSpec.contextual(k) && peek(1) == K.LPAREN) { return false }
         if (k == K.CONST) {
             let next = peek(1)
@@ -76,25 +78,41 @@ extend ParserCore {
                 (ModifierRules.modifier(next) && peek(2) != K.ASSIGN && peek(2) != K.COLON)
         }
         if (k == K.FOREIGN && peek(1) == K.LCURL) { return false }
+        if (k == K.IDENTIFIER && text() == "platform") {
+            let next = peek(1)
+            return next == K.FUNC || next == K.LET || next == K.VAR || next == K.CLASS || next == K.STRUCT ||
+                next == K.INTERFACE || next == K.ENUM || next == K.PROP || next == K.INIT || ModifierRules.modifier(next)
+        }
         return ModifierRules.modifier(k) || localModifier()
     }
 
-    func modifiers(scope!: K = K.SENTINEL): Unit {
+    func modifiers(scope!: K = K.SENTINEL, seen!: HashMap<Int64, K> = HashMap<Int64, K>()): Unit {
         if (!modifierAhead()) { return }
         start(S.Modifiers)
         let startRow = cursor.index
         while (modifierAhead()) { bump() }
         for (i in startRow..cursor.index where !TokenSpec.trivia(input.kind(i))) {
-            if (!ModifierRules.allowed(modifierKind(i), k, scope)) { error("modifier not allowed in this scope") }
-            for (j in startRow..i where !TokenSpec.trivia(input.kind(j))) {
-                if (ModifierRules.conflict(modifierKind(i), modifierKind(j), k)) { error("conflicting modifiers") }
+            let mod = modifierKind(i)
+            if (seen.contains(mod.code)) {
+                errorAt(i, "duplicate modifier")
+                continue
             }
+            if ((mod == K.COMMON || mod == K.SPECIFIC) && !options.compileCommon && !options.compilePlatform) {
+                errorAt(i, "multiplatform declarations are disabled")
+            }
+            if (!ModifierRules.allowed(mod, k, scope)) { errorAt(i, "modifier not allowed in this scope") }
+            // Only distinct kinds enter this loop, bounded by the modifier vocabulary.
+            for ((_, prior) in seen) {
+                if (ModifierRules.conflict(mod, prior, k)) { errorAt(i, "conflicting modifiers"); break }
+            }
+            seen.add(mod.code, mod)
         }
         finish()
     }
 
     private func modifierKind(i: Int64): K {
         if (input.kind(i) != K.IDENTIFIER) { return input.kind(i) }
+        if (input.raw(i) == "platform") { return K.SPECIFIC }
         return if (input.raw(i) == "demode") { K.DEMODE } else { K.EXCLAVE }
     }
 }

@@ -1,6 +1,17 @@
 package cjsyntax
 
 extend ParserCore {
+    func hasAnnotation(marker: Int64, word: String): Bool {
+        for (i in marker + 1..events.size) {
+            if (let S.Annotation <- events[i].node) {
+                var row = events[i].index + 1
+                while (TokenSpec.trivia(input.kind(row))) { row++ }
+                if (input.raw(row) == word) { return true }
+            }
+        }
+        return false
+    }
+
     func builtin(): Bool {
         if (k != K.AT) { return false }
         let word = input.raw(peekIndex(1))

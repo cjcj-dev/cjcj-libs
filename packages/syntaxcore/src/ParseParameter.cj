@@ -1,22 +1,26 @@
 package cjsyntax
 
+internal class ParameterState {
+    var named = false
+    var member = false
+}
+
 extend ParserCore {
-    func parameters(accessor: Bool): Unit {
+    func parameters(accessor: Bool, primary!: Bool = false): Unit {
         start(S.Parameters)
         expect(K.LPAREN)
-        var named = false
+        let state = ParameterState()
         while (k != K.END && k != K.RPAREN) {
-            named = parameter(accessor, namedBefore: named)
+            parameter(accessor, state: state, primary: primary)
             if (!eat(K.COMMA)) { break }
         }
         expect(K.RPAREN)
         finish()
     }
 
-    func parameter(accessor: Bool, namedBefore!: Bool = false): Bool {
+    func parameter(accessor: Bool, state!: ParameterState = ParameterState(), primary!: Bool = false): Unit {
         let m = start(S.Parameter)
         var complete = false
-        var named = false
         while (k == K.AT || k == K.AT_EXCL) {
             if (builtin()) { annotation() } else {
                 retag(m, S.MacroExpandParam)
@@ -25,13 +29,22 @@ extend ParserCore {
             }
         }
         if (!complete && !eat(K.ELLIPSIS)) {
-            while ((ModifierRules.access(k) && peek(1) != K.COLON && peek(1) != K.NOT) || k == K.LET ||
-                k == K.VAR || k == K.INOUT || k == K.MUT) { bump() }
+            while ((ModifierRules.access(k) && peek(1) != K.COLON && peek(1) != K.NOT) ||
+                k == K.INOUT || k == K.MUT) { bump() }
+            let member = k == K.LET || k == K.VAR
+            if (member) {
+                if (!primary) { error("member parameter requires a primary constructor") }
+                state.member = true
+                bump()
+            } else if (state.member) { error("ordinary parameter after member parameter") }
             if (eat(K.THIS)) { localMode() }
             else {
-                if (!eat(K.WILDCARD)) { name() }
-                named = eat(K.NOT)
-                if (namedBefore && !named) { error("unnamed parameter after named parameter") }
+                let wildcard = eat(K.WILDCARD)
+                if (!wildcard) { name() }
+                let named = eat(K.NOT)
+                if (wildcard && (member || named)) { error("expected parameter name") }
+                if (state.named && !named) { error("unnamed parameter after named parameter") }
+                state.named = state.named || named
                 if (!accessor || k == K.COLON) { expect(K.COLON); parseType() }
                 if (k == K.ASSIGN && !named) { error("only named parameters can have defaults") }
                 if (eat(K.ASSIGN)) { expr(0) }
@@ -39,6 +52,5 @@ extend ParserCore {
             }
         }
         finish()
-        return namedBefore || named
     }
 }

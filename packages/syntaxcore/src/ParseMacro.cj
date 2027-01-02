@@ -17,13 +17,13 @@ extend ParserCore {
         if (!enter()) { return }
         let end = if (k == K.LPAREN) { K.RPAREN } else if (k == K.LCURL) { K.RCURL } else { K.RSQUARE }
         bump()
-        macroNodes(end)
+        rawMacroInput(end)
         expect(end)
         depth--
     }
 
-    func macroNodes(end: K): Unit {
-        start(S.MacroNodes)
+    private func rawMacroInput(end: K): Unit {
+        start(S.TokenGroup)
         while (k != end && k != K.END) {
             if (k == K.LPAREN || k == K.LCURL || k == K.LSQUARE) { tokenGroup() }
             else if (k == K.ILLEGAL && text() == "\\") { bump(); bump() }
@@ -33,5 +33,51 @@ extend ParserCore {
             }
         }
         finish()
+    }
+
+    func macroNodes(): Unit {
+        start(S.MacroNodes)
+        match (options.macroScope) {
+            case TopLevel => expandedItems(K.PACKAGE)
+            case ClassBody => expandedItems(K.CLASS)
+            case StructBody => expandedItems(K.STRUCT)
+            case InterfaceBody => expandedItems(K.INTERFACE)
+            case EnumBody => expandedItems(K.ENUM)
+            case ExtendBody => expandedItems(K.EXTEND)
+            case ForeignBody => expandedItems(K.FOREIGN)
+            case Block => expandedItems(K.FUNC)
+            case Expression => expandedItems(K.SENTINEL)
+            case Parameters => expandedList(true)
+            case PrimaryParameters => expandedList(true, primary: true)
+            case Arguments => expandedList(false)
+        }
+        finish()
+    }
+
+    private func expandedItems(scope: K): Unit {
+        while (k != K.END) {
+            if (eat(K.SEMI)) { continue }
+            let before = cursor.index
+            if (scope == K.SENTINEL) { expr(0) }
+            else if (scope == K.ENUM && (k == K.BITOR || (isName(k) && !modifierAhead()))) { enumCases() }
+            else if (scope == K.FOREIGN || k == K.AT || declarationAhead() ||
+                ((scope == K.CLASS || scope == K.STRUCT) && isName(k) && peek(1) == K.LPAREN) ||
+                (scope == K.PACKAGE && k == K.IDENTIFIER && text() == "globalAsm" && peek(1) == K.LPAREN)) {
+                let op = declaration(scope: scope)
+                if (op == K.IMPORT || op == K.FEATURES) { error("unexpected file directive in macro expansion") }
+            } else { expr(0) }
+            progress(before)
+            separator(K.END)
+        }
+    }
+
+    private func expandedList(params: Bool, primary!: Bool = false): Unit {
+        let state = ParameterState()
+        while (k != K.END) {
+            let before = cursor.index
+            if (params) { parameter(false, state: state, primary: primary) } else { expr(0) }
+            progress(before)
+            if (k != K.END) { expect(K.COMMA) }
+        }
     }
 }

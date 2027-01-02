@@ -12,7 +12,8 @@ extend ParserCore {
         if (input.holes.contains(i)) {
             for (part in input.holes[i]) {
                 let nested = ParserCore(part, ParserOptions(localMode: options.localMode,
-                    effects: options.effects, interop: options.interop))
+                    effects: options.effects, interop: options.interop, compileCommon: options.compileCommon,
+                    compilePlatform: options.compilePlatform))
                 nested.start(S.Interpolation)
                 if (nested.k == K.END) { nested.error("empty interpolation") }
                 nested.statements(false)

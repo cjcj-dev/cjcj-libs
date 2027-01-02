@@ -35,6 +35,11 @@ extend ParserCore {
         errors.add(Diagnostic(cursor.span, message))
     }
 
+    func errorAt(row: Int64, message: String): Unit {
+        events.add(ParseEvent(EventKind.Error, S.Invalid, errors.size))
+        errors.add(Diagnostic(input.span(row), message))
+    }
+
     func missing(expected: K, message: String): Unit {
         error(message)
         events.add(ParseEvent(EventKind.Missing, S.Invalid, cursor.index, tokenKind: expected, offset: cursor.part))

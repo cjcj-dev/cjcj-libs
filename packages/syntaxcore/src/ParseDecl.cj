@@ -1,26 +1,40 @@
 package cjsyntax
 
+import std.collection.*
+
 extend ParserCore {
-    func declaration(scope!: K = K.SENTINEL): Unit {
-        if (!enter()) { return }
+    func declaration(scope!: K = K.SENTINEL, headerAllowed!: Bool = false): K {
+        if (!enter()) { return K.ILLEGAL }
         let m = start(S.Declaration)
+        var op = K.AT
         if (!annotations()) {
-            let first = cursor.index
-            modifiers(scope: scope)
-            if (localMode()) { modifiers(scope: scope) }
-            while (builtin()) { annotation(); modifiers(scope: scope) }
-            let op = k
-            if (op == K.PACKAGE || (op == K.MACRO && peek(1) == K.PACKAGE)) { packageHeader() }
-            else if (op == K.IMPORT) { importSpec() }
+            let mods = HashMap<Int64, K>()
+            modifiers(scope: scope, seen: mods)
+            if (localMode()) { modifiers(scope: scope, seen: mods) }
+            while (builtin()) { annotation(); modifiers(scope: scope, seen: mods) }
+            op = k
+            let commonDecl = mods.contains(K.COMMON.code)
+            if (!allowedIn(scope, op)) { error("declaration not allowed in this scope") }
+            if (op == K.PACKAGE || (op == K.MACRO && peek(1) == K.PACKAGE)) {
+                if (!headerAllowed) { error("package header must precede imports and declarations") }
+                packageHeader()
+            } else if (op == K.IMPORT) { importSpec() }
             else if (op == K.FEATURES && peek(1) == K.LCURL) { featureSet() }
             else if (op == K.LET || op == K.VAR || op == K.CONST) {
-                retag(m, S.Variable)
-                variable(scope, first)
+                retag(m, S.VarDecl)
+                variable(scope, mods)
             } else if (op == K.FUNC || op == K.MACRO || op == K.MAIN) {
-                retag(m, if (op == K.MAIN) { S.Main } else if (op == K.MACRO) { S.MacroDecl } else { S.Function })
+                retag(m, if (op == K.MAIN) { S.MainDecl } else if (op == K.MACRO) { S.MacroDecl } else { S.FuncDecl })
+                let external = scope == K.FOREIGN || mods.contains(K.FOREIGN.code)
+                let intrinsic = hasAnnotation(m, "Intrinsic")
+                // A bodyless class or interface method is implicitly abstract.
+                let unimplemented = scope == K.INTERFACE || scope == K.CLASS || commonDecl ||
+                    (scope == K.SENTINEL && mods.contains(K.ABSTRACT.code))
                 bump()
                 if (op != K.MAIN) { functionName() }
-                signature()
+                if (op == K.FUNC) {
+                    signature(optional: unimplemented || external || intrinsic, external: external, intrinsic: intrinsic)
+                } else { signature() }
             } else if (op == K.CLASS || op == K.INTERFACE || op == K.STRUCT || op == K.ENUM || op == K.EXTEND) {
                 nominal(m, op)
             } else if (op == K.TYPE) {
@@ -29,36 +43,47 @@ extend ParserCore {
                 if (k == K.LT) { typeArgs(true) }
                 expect(K.ASSIGN)
                 parseType()
-            } else if (op == K.PROP) { retag(m, S.Property); propertyDecl() }
+            } else if (op == K.PROP) { retag(m, S.PropDecl); propertyDecl() }
             else if (op == K.FOREIGN) { retag(m, S.ForeignBlock); foreignBlock() }
             else if (op == K.INIT || op == K.BITNOT) {
                 retag(m, if (op == K.INIT) { S.Constructor } else { S.Finalizer })
-                eat(K.BITNOT); expect(K.INIT); signature()
+                eat(K.BITNOT); expect(K.INIT); signature(optional: commonDecl && op == K.INIT, kind: op)
             } else if (op == K.IDENTIFIER && text() == "globalAsm" && peek(1) == K.LPAREN) {
                 retag(m, S.GlobalAsm); assembly()
             } else if ((scope == K.CLASS || scope == K.STRUCT || scope == K.SENTINEL) && isName(op) && peek(1) == K.LPAREN) {
-                retag(m, S.PrimaryConstructor); name(); signature()
+                retag(m, S.PrimaryConstructor); name(); signature(optional: commonDecl, kind: K.IDENTIFIER)
             } else { error("expected declaration"); bump() }
         }
         finish()
         depth--
+        return op
     }
 
-    private func variable(scope: K, first: Int64): Unit {
-        let constant = k == K.CONST
-        var isStatic = false
-        var needsValue = scope == K.PACKAGE
-        for (i in first..cursor.index) {
-            let mod = input.kind(i)
-            if (mod == K.STATIC) { isStatic = true }
-            if (mod == K.FOREIGN || mod == K.COMMON) { needsValue = false }
+    private func allowedIn(scope: K, op: K): Bool {
+        if (scope == K.SENTINEL || op == K.FUNC) { return true }
+        if (op == K.LET || op == K.VAR || op == K.CONST) {
+            return scope == K.PACKAGE || scope == K.FUNC || scope == K.CLASS || scope == K.STRUCT || scope == K.FOREIGN
         }
-        if (scope == K.INTERFACE) { error("unexpected variable in interface") }
-        if (constant && !isStatic && (scope == K.CLASS || scope == K.STRUCT)) {
+        if (op == K.PROP) {
+            return scope == K.CLASS || scope == K.STRUCT || scope == K.ENUM || scope == K.INTERFACE || scope == K.EXTEND
+        }
+        if (op == K.BITNOT) { return scope == K.CLASS }
+        if (op == K.INIT || (isName(op) && peek(1) == K.LPAREN && text() != "globalAsm")) {
+            return scope == K.CLASS || scope == K.STRUCT
+        }
+        return scope == K.PACKAGE
+    }
+
+    private func variable(scope: K, mods: HashMap<Int64, K>): Unit {
+        let constant = k == K.CONST
+        let needsValue = scope == K.PACKAGE && !mods.contains(K.FOREIGN.code) && !mods.contains(K.COMMON.code)
+        if (constant && !mods.contains(K.STATIC.code) && (scope == K.CLASS || scope == K.STRUCT)) {
             error("constant member must be static")
         }
         bump()
-        let typed = pattern()
+        pattern(inDecl: true, binding: true)
+        let typed = eat(K.COLON)
+        if (typed) { parseType() }
         if (eat(K.ASSIGN)) { expr(0) }
         else if (needsValue || constant) { missing(K.ASSIGN, "expected initializer") }
         else if (!typed) { missing(K.ASSIGN, "expected type or initializer") }
@@ -71,16 +96,26 @@ extend ParserCore {
         else { name() }
     }
 
-    func signature(): Unit {
+    func signature(optional!: Bool = false, external!: Bool = false, intrinsic!: Bool = false, kind!: K = K.FUNC): Unit {
+        let primary = kind == K.IDENTIFIER
+        let ctor = primary || kind == K.INIT || kind == K.BITNOT
         if (k == K.LT) { typeArgs(true) }
-        parameters(false)
+        parameters(false, primary: primary)
         while (k == K.LPAREN && !nl) {
             error("unexpected additional parameter list")
             parameters(false)
         }
-        if (eat(K.COLON)) { parseType() }
+        let typed = eat(K.COLON)
+        if (typed) {
+            if (ctor) { error("unexpected constructor return type") }
+            parseType()
+        }
         constraints()
-        if (k == K.LCURL) { block() }
+        if (k == K.LCURL) {
+            if (external || intrinsic) { error("unexpected function body") }
+            block()
+        } else if (!optional) { missing(K.LCURL, "expected function body") }
+        else if (!typed && !ctor && !intrinsic) { missing(K.COLON, "expected return type") }
     }
 
     private func nominal(m: Int64, op: K): Unit {

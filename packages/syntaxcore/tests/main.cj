@@ -122,6 +122,180 @@ private func malformedDeclarations(): Bool {
     return clean("struct S { static const a = 0 }\nfunc f(a: A, b!: B) {}", E.File)
 }
 
+private func label(node: SyntaxKind): String {
+    match (node) {
+        case Root => "root"
+        case MacroNodes => "nodes"
+        case ClassDecl => "class"
+        case StructDecl => "struct"
+        case InterfaceDecl => "interface"
+        case EnumDecl => "enum"
+        case ExtendDecl => "extend"
+        case MemberList => "members"
+        case EnumCase => "case"
+        case TypeAlias => "alias"
+        case MacroDecl => "macro"
+        case FuncDecl => "func"
+        case VarDecl => "var"
+        case MainDecl => "main"
+        case PropDecl => "prop"
+        case Modifiers => "mods"
+        case PrimaryConstructor => "primary"
+        case Constructor => "ctor"
+        case Parameters => "params"
+        case Parameter => "param"
+        case Block => "block"
+        case Statement => "stmt"
+        case TuplePattern => "tuplePat"
+        case ConstPattern => "constPat"
+        case WildcardPattern => "wild"
+        case VarPattern => "binding"
+        case VarOrEnumPattern => "ambiguous"
+        case EnumPattern => "enumPat"
+        case ExceptTypePattern => "except"
+        case CommandTypePattern => "command"
+        case TryExpr => "try"
+        case CatchClause => "catch"
+        case HandleClause => "handle"
+        case TypePattern => "typed"
+        case Type => "type"
+        case TypeArguments => "args"
+        case OptionalType => "optional"
+        case PrimitiveType => "primitive"
+        case RefType => "refType"
+        case FunctionType => "fnType"
+        case Literal => "literal"
+        case Reference => "ref"
+        case Member => "member"
+        case Binary => "binary"
+        case _ => "?"
+    }
+}
+
+// Compare the full ordered tree, not just token coverage or the presence of a node.
+private func tree(code: String, entry: E, expected: String, opts!: ParserOptions = ParserOptions()): Bool {
+    let r = parseText(Source(code), entry, options: opts)
+    let shape = StringBuilder()
+    for (e in r.events) {
+        match (e.kind) {
+            case StartNode => shape.append("(" + label(e.node))
+            case FinishNode => shape.append(")")
+            case _ => ()
+        }
+    }
+    if (!r.diagnostics.isEmpty() || r.nextInputOrdinal != r.stream.ordinal(r.stream.size - 1) ||
+        shape.toString() != "(root" + expected + ")") {
+        println("${code}: ${shape.toString()}, diagnostics=${r.diagnostics.size}")
+        return false
+    }
+    return true
+}
+
+private func rejects(code: String, entry: E, opts!: ParserOptions = ParserOptions()): Bool {
+    return !parseText(Source(code), entry, options: opts).diagnostics.isEmpty()
+}
+
+private func duplicateModifiers(): Bool {
+    let r = parseText(Source("public " * 500 + "func f() {}"), E.File)
+    println("duplicate modifier diagnostics=${r.diagnostics.size}")
+    return r.diagnostics.size == 499
+}
+
+private func byteEscapes(): Bool {
+    let s = lex(Source(#"b'\u{41}'"#))
+    return s.diagnostics.isEmpty() && s.value(0) == "A" && clean(#"b'\u{FF}'"#, E.Expression) &&
+        rejects(#"b'\u{100}'"#, E.Expression) && rejects(#"b'\u{041}'"#, E.Expression)
+}
+
+private func expansion(code: String, scope: MacroScope, expected: String): Bool {
+    tree(code, E.MacroNodes, "(nodes" + expected + ")", opts: ParserOptions(macroScope: scope))
+}
+
+private func memberExpansions(): Bool {
+    return expansion("init() {}\nlet a: T", MacroScope.ClassBody, "(ctor(params)(block))(var(binding)(type(refType)))") &&
+        expansion("S() {}", MacroScope.StructBody, "(primary(params)(block))") &&
+        expansion("func f(): T", MacroScope.InterfaceBody, "(func(params)(type(refType)))") &&
+        expansion("A | B(T); func f() {}", MacroScope.EnumBody, "(case)(case(type(refType)))(func(params)(block))") &&
+        expansion("func f() {}", MacroScope.ExtendBody, "(func(params)(block))") &&
+        expansion("func f(): Int64", MacroScope.ForeignBody, "(func(params)(type(primitive)))")
+}
+
+private func macroSequences(): Bool {
+    return expansion("let a = 1\na + 2", MacroScope.Block, "(var(binding)(literal))(binary(ref)(literal))") &&
+        expansion("a + 2", MacroScope.TopLevel, "(binary(ref)(literal))") &&
+        expansion("a + 2", MacroScope.ClassBody, "(binary(ref)(literal))") &&
+        expansion("x: T, y!: Int64 = 2", MacroScope.Parameters,
+            "(param(type(refType)))(param(type(primitive))(literal))") &&
+        expansion("a: T, let b: U", MacroScope.PrimaryParameters, "(param(type(refType)))(param(type(refType)))") &&
+        expansion("a, b + 2", MacroScope.Arguments, "(ref)(binary(ref)(literal))") &&
+        expansion("a; b", MacroScope.Expression, "(ref)(ref)")
+}
+
+private func structuredExpansion(): Bool {
+    let tokens = [Token(T.LET, "let"), Token(T.IDENTIFIER, "a"), Token(T.ASSIGN, "="),
+        Token(T.INTEGER_LITERAL, "1"), Token(T.NL, "\n"), Token(T.IDENTIFIER, "a")]
+    let r = parseTokens(tokens, E.MacroNodes, options: ParserOptions(macroScope: MacroScope.Block))
+    var nodes = ""
+    for (e in r.events) {
+        if (let EventKind.StartNode <- e.kind) { nodes += label(e.node) + " " }
+    }
+    return r.nextInputOrdinal == tokens.size && r.diagnostics.isEmpty() && nodes == "root nodes var binding literal ref "
+}
+
+private func invalidExpansions(): Bool {
+    for ((code, scope) in [("let a = 1 let b = 2", MacroScope.TopLevel), ("let = 1", MacroScope.Block),
+        ("a b", MacroScope.Block), ("x: T y: T", MacroScope.Parameters), ("a!: T, b: T", MacroScope.Parameters),
+        ("let x: T", MacroScope.Parameters), ("let x: T, y: T", MacroScope.PrimaryParameters),
+        ("a\nb", MacroScope.Arguments), ("a, b", MacroScope.Expression), ("init()", MacroScope.ClassBody),
+        ("func f(): T", MacroScope.StructBody), ("let a = 2", MacroScope.InterfaceBody),
+        ("main() {}", MacroScope.EnumBody), ("class C {}", MacroScope.ExtendBody)]) {
+        if (!rejects(code, E.MacroNodes, opts: ParserOptions(macroScope: scope))) { println("accepted ${code}"); return false }
+    }
+    return true
+}
+
+private func fragmentDeclarations(): Bool {
+    return tree(";struct S {}\ninterface I {}; enum E { A }\nextend S {}", E.Fragment,
+        "(struct(members))(interface(members))(enum(members(case)))(extend(type(refType))(members))") &&
+        tree("let x = 0; var y = 1; const z = 2\nx + y", E.Fragment,
+            "(var(binding)(literal))(var(binding)(literal))(var(binding)(literal))(binary(ref)(ref))") &&
+        tree("type 别 = Int64; prop p: T; macro M(x: Tokens) {}; main() {}", E.Fragment,
+            "(alias(type(primitive)))(prop(type(refType)))(macro(params(param(type(refType))))(block))(main(params)(block))")
+}
+
+private func fragmentKinds(): Bool {
+    return tree("?Array<Int64>", E.Fragment, "(optional(refType(args(type(primitive)))))") &&
+        tree("(T) -> U", E.Fragment, "(type(fnType(type(refType))(type(refType))))") &&
+        tree("a < b; c + d", E.Fragment, "(binary(ref)(ref))(binary(ref)(ref))") &&
+        tree("_: T", E.Fragment, "(typed(wild)(type(refType)))") &&
+        tree("a, E.None; Some(x)\n_", E.Fragment, "(ambiguous)(enumPat(member(ref)))(enumPat(ref)(ambiguous))(wild)",
+            opts: ParserOptions(fragmentKind: FragmentKind.Pattern)) &&
+        tree("T", E.Fragment, "(type(refType))", opts: ParserOptions(fragmentKind: FragmentKind.Type)) &&
+        tree("T", E.Fragment, "(ref)", opts: ParserOptions(fragmentKind: FragmentKind.Expression))
+}
+
+private func handlerPatterns(): Bool {
+    return tree("try {} catch (x: E | F) { x } catch (_) { 0 }", E.Expression,
+        "(try(block)(catch(except(binding)(type(refType))(type(refType)))(block(stmt(ref))))" +
+        "(catch(wild)(block(stmt(literal)))))") &&
+        tree("try {} handle (_: E) {}", E.Expression, "(try(block)(handle(command(wild)(type(refType)))(block)))",
+            opts: ParserOptions(effects: true)) && rejects("try {} catch (e) { e }", E.Expression) &&
+        rejects("try {} handle (_) {}", E.Expression, opts: ParserOptions(effects: true))
+}
+
+private func multiPlatform(): Bool {
+    for (opts in [ParserOptions(compileCommon: true), ParserOptions(compilePlatform: true)]) {
+        if (!tree("common func f(): T", E.Fragment, "(func(mods)(params)(type(refType)))", opts: opts) ||
+            !tree("specific func f() {}", E.Fragment, "(func(mods)(params)(block))", opts: opts) ||
+            !tree("platform func f() {}", E.Fragment, "(func(mods)(params)(block))", opts: opts) ||
+            !rejects("common specific func f() {}", E.File, opts: opts) ||
+            !rejects("common func f()", E.File, opts: opts) || !rejects("specific func f(): T", E.File, opts: opts)) {
+            return false
+        }
+    }
+    return rejects("platform func f() {}", E.File) && clean("let platform = 1", E.File)
+}
+
 private func trivia(): Bool {
     let code = "\t/* a /* b */ c */\r\nlet x = 1 // tail\r\n  "
     let result = parseText(Source(code), E.File)
@@ -200,13 +374,45 @@ private func recovery(): Bool {
     for (e in r.events) {
         if (let EventKind.Missing <- e.kind) { missing = true }
         if (let EventKind.Error <- e.kind) { error = true }
-        if (let SyntaxKind.Function <- e.node) { recovered = true }
+        if (let SyntaxKind.FuncDecl <- e.node) { recovered = true }
     }
     return missing && error && recovered && r.diagnostics[0].span.begin == 4 && r.diagnostics[0].span.fileID == 7
 }
 
 main(): Int64 {
     let cases: Array<(String, () -> Bool)> = [
+        ("macro declaration error", { => rejects("let = 1", E.MacroNodes) }),
+        ("macro declaration tree", { => tree("let x = 1; func f() {}", E.MacroNodes,
+            "(nodes(var(binding)(literal))(func(params)(block)))") }),
+        ("fragment class", { => tree("class 名 {}", E.Fragment, "(class(members))") }),
+        ("fragment function", { => tree("func 变量() {}", E.Fragment, "(func(params)(block))") }),
+        ("declaration separator", { => rejects("let a = 1 let b = 2", E.File) }),
+        ("package order", { => rejects("import a.b\npackage c", E.File) && rejects("package a\npackage b", E.File) &&
+            rejects("let x = 0\npublic package b", E.File) }),
+        ("main body", { => rejects("main()", E.File) }),
+        ("function body", { => rejects("func f(): Unit", E.File) }),
+        ("unit pattern", { => tree("()", E.Pattern, "(constPat(literal))") }),
+        ("qualified pattern", { => tree("E.None", E.Pattern, "(enumPat(member(ref)))") }),
+        ("generic pattern", { => tree("pkg.Enum<T>.Case(x)", E.Pattern,
+            "(enumPat(member(member(ref)(args(type(refType)))))(ambiguous))") }),
+        ("byte escapes", byteEscapes),
+        ("disabled multiplatform", { => rejects("common func f(): Unit", E.File) &&
+            rejects("specific func f() {}", E.File) }),
+        ("duplicate modifiers", duplicateModifiers),
+        ("member expansions", memberExpansions), ("expansion sequences", macroSequences),
+        ("structured expansion", structuredExpansion),
+        ("invalid expansions", invalidExpansions), ("fragment declarations", fragmentDeclarations),
+        ("fragment kinds", fragmentKinds), ("handler patterns", handlerPatterns), ("multiplatform", multiPlatform),
+        ("pattern bindings", { => tree("(a, x: T, _)", E.Pattern,
+            "(tuplePat(ambiguous)(typed(binding)(type(refType)))(wild))") &&
+            tree("let (a, Some(b)) = v", E.Declaration, "(var(tuplePat(binding)(enumPat(ref)(binding)))(ref))") }),
+        ("invalid patterns", { => rejects("E.None<T>", E.Pattern) && rejects("p<T>.E.Case", E.Pattern) &&
+            rejects("Some()", E.Pattern) && rejects("(x)", E.Pattern) }),
+        ("body contexts", { => clean("interface I { func f(): T }\nabstract class A { func f(): T }", E.File) &&
+            clean("class C { func f(): Unit }", E.File) && rejects("class C { func f() }", E.File) &&
+            clean("foreign func f(): Unit", E.File) && rejects("foreign func f(): Unit {}", E.File) &&
+            rejects("func f() { func g() }", E.File) && rejects("struct S { func f(): T }", E.File) &&
+            rejects("class A { func f() {} func g() {} }", E.File) }),
         ("power", { => association("**", true) }), ("coalescing", { => association("??", true) }),
         ("subtraction", { => association("-", false) }), ("split views", splitViews), ("fragment counts", fragments),
         ("identifier ranges", identifiers), ("backtick package", backticks), ("literal holes", strings),

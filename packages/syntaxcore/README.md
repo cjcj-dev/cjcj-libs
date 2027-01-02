@@ -33,9 +33,26 @@ includes the metadata when exporting tokens.
 
 ## Consumers
 
-`File` parses through the end of input. Other entry points parse a prefix;
-`Fragment` parses an expression prefix. Check `nextInputOrdinal` when the
-caller needs to reject extra input. The event stream is in tree order:
+`File` and `MacroNodes` parse through the end of input. Other entry points
+parse a prefix. Check `nextInputOrdinal` when the caller needs to reject
+extra input.
+
+* `ParserOptions.macroScope` defaults to `MacroScope.TopLevel`. Select the
+  enclosing member body or `Block` for scoped declarations and expressions.
+  `Expression` accepts expressions only. `Arguments`, `Parameters` and
+  `PrimaryParameters` parse comma-separated expansions without surrounding
+  parentheses. Raw invocation input remains in `TokenGroup` nodes.
+* `Fragment` accepts sequences separated by newlines, semicolons or commas.
+  `FragmentKind.Auto` recognizes declarations, typed bindings, wildcards and
+  type syntax, preferring expressions for ambiguous names, calls and tuples.
+  Set `ParserOptions.fragmentKind` to `Declaration`, `Expression`, `Type` or
+  `Pattern` when the caller knows the grammar. For example, `Some(x)` is a
+  call in expression mode and an `EnumPattern` in pattern mode.
+* `compileCommon` and `compilePlatform` default to `false`. Enabling either
+  admits `common` and `specific` modifiers. The contextual spelling `platform`
+  is also accepted for `specific` without reserving it as an identifier.
+
+The event stream is in tree order:
 
 * `StartNode` opens `node`; `FinishNode` closes the most recent open node.
 * `Token` refers to row `index`. Use `event.span(result.stream)` to get the

@@ -44,7 +44,7 @@ extend ParserCore {
 
     private func condition(loop: Bool): Unit {
         expect(K.LPAREN)
-        if (loop) { pattern(); expect(K.IN) }
+        if (loop) { pattern(inDecl: true); expect(K.IN) }
         expr(0)
         guardExpr()
         expect(K.RPAREN)
@@ -112,17 +112,17 @@ extend ParserCore {
         bump()
         let resource = eat(K.LPAREN)
         if (resource) {
-            do { pattern(); expect(K.ASSIGN); expr(0) } while (eat(K.COMMA))
+            do { pattern(inDecl: true); expect(K.ASSIGN); expr(0) } while (eat(K.COMMA))
             expect(K.RPAREN)
         }
         block()
         if (!resource && k != K.CATCH && k != K.HANDLE && k != K.FINALLY) { error("expected catch or finally") }
         while (k == K.CATCH || k == K.HANDLE) {
-            start(if (k == K.CATCH) { S.CatchClause } else { S.HandleClause })
+            let command = k == K.HANDLE
+            start(if (command) { S.HandleClause } else { S.CatchClause })
             bump()
             expect(K.LPAREN)
-            pattern()
-            while (eat(K.BITOR)) { parseType() }
+            handlerPattern(command)
             expect(K.RPAREN)
             block()
             finish()

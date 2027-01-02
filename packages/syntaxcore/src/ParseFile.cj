@@ -3,12 +3,23 @@ package cjsyntax
 extend ParserCore {
     func file(): Unit {
         start(S.File)
+        var headerAllowed = true
         while (k != K.END) {
+            if (eat(K.SEMI)) { continue }
             let before = cursor.index
-            if (!eat(K.SEMI)) { declaration(scope: K.PACKAGE) }
+            let priorErrors = errors.size
+            let op = declaration(scope: K.PACKAGE, headerAllowed: headerAllowed)
+            headerAllowed = headerAllowed && op == K.FEATURES
             progress(before)
+            if (errors.size == priorErrors) { separator(K.END) }
         }
         finish()
+    }
+
+    func separator(end: K): Unit {
+        if (k != K.END && k != end && k != K.SEMI && !nl) {
+            missing(K.SEMI, "expected newline or semicolon")
+        }
     }
 
     func packageHeader(): Unit {
