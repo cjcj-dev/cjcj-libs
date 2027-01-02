@@ -55,20 +55,25 @@ extend ParserCore {
 
     private func parameterModifiers(primary: Bool): Unit {
         let first = cursor.index
+        let mods = DeclModifiers()
         while (modifierAhead() || k == K.CONST) {
             if (TokenSpec.contextual(k) && (peek(1) == K.COLON || peek(1) == K.NOT)) { break }
+            readModifier(mods)
             bump()
         }
-        if (first == cursor.index) { return }
+        if (mods.rows.isEmpty()) { return }
         if (!primary || (k != K.LET && k != K.VAR)) {
             errorAt(first, "only member parameters may have modifiers")
             return
         }
-        var hasAccess = false
-        for (i in first..cursor.index where !TokenSpec.trivia(input.kind(i))) {
-            if (!ModifierRules.access(input.kind(i))) { errorAt(i, "expected access modifier") }
-            else if (hasAccess) { errorAt(i, "conflicting modifiers") }
-            else { hasAccess = true }
+        for (i in mods.rows) {
+            let access = input.kind(i)
+            if (!ModifierRules.access(access)) {
+                errorAt(i, "expected access modifier")
+                continue
+            }
+            mods.kinds.add(access.code, access)
+            if (mods.kinds.size > 1) { errorAt(i, "conflicting modifiers") }
         }
     }
 }

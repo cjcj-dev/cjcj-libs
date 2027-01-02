@@ -128,6 +128,8 @@ private func compare(mode: String, code: String): Bool {
             case DiagKindRefactor.parse_cjmp_outdecl_miss_match => "multiplatform member does not match enclosing declaration"
             case DiagKindRefactor.parse_unexpected_anno_on => "unexpected annotation on features"
             case DiagKindRefactor.parse_conflict_modifier => "conflicting modifiers"
+            case DiagKindRefactor.parse_duplicate_modifier => "duplicate modifier"
+            case DiagKindRefactor.parse_cjmp_in_common_ctor_required => "common type requires a constructor"
             case DiagKindRefactor.parse_expected_character =>
                 if (errors[i].GetErrorMessage().contains("<NL>")) { "expected newline or semicolon" } else { "expected ','" }
             case _ => "unknown"
@@ -145,6 +147,38 @@ private func compare(mode: String, code: String): Bool {
         println("reference ${pos.line}:${pos.column} ${errors[i].GetErrorMessage()}")
     }
     println("${ok} ${mode} ${code} reference=${expected}/${diag.GetErrorCount()} syntax=${actual}/${result.diagnostics.size}")
+    return ok
+}
+
+// Parse the repeated modifier with the compiler too: its rule tables omit repeats.
+private func sameRepeats(code: String): Bool {
+    let diag = DiagnosticEngine()
+    let p = Parser(code, diag, SourceManager())
+    let opts = GlobalOptions()
+    opts.commonPartCjos.add("common.cjo")
+    opts.enableLocalMode = true
+    p.SetCompileOptions(opts)
+    let _ = p.ParseTopLevel()
+    let expected = ArrayList<(Int64, Int64)>()
+    for (d in diag.GetCategoryDiagnostic(DiagCategory.PARSE)) {
+        if (let DiagKindRefactor.parse_duplicate_modifier <- d.rKind) {
+            let pos = d.GetBegin()
+            expected.add((Int64(pos.line), Int64(pos.column)))
+        }
+    }
+    let r = parseText(Source(code), EntryPoint.File, options: ParserOptions(compilePlatform: true))
+    let lines = LineMap(r.stream.source)
+    var count = 0
+    var ok = true
+    for (d in r.diagnostics where d.message == "duplicate modifier") {
+        let (line, column) = lines.position(d.span.begin)
+        var found = false
+        for ((l, c) in expected) { found = found || (l == line && c == column) }
+        ok = ok && found
+        count++
+    }
+    ok = ok && count == expected.size
+    if (!ok) { println("${code} reference repeats=${expected.size} syntax=${count} diagnostics=${r.diagnostics.size}") }
     return ok
 }
 
@@ -167,7 +201,25 @@ private func modifierPairs(): Int64 {
         (DefKind.PACKAGE, "package p")]
     var count = 0
     var failed = 0
+    var repeats = 0
+    var failedRepeats = 0
+    for (mod in mods) {
+        let word = TokenKindLiteral(mod)
+        for (body in ["{}", "{ func f(): Unit; func g(): Unit }"]) {
+            if (!sameRepeats("${word} ${word} foreign ${body}")) { failedRepeats++ }
+            repeats++
+        }
+    }
     for ((scope, prefix, suffix) in scopes) {
+        // Function bodies read other modifiers as the start of an expression.
+        let local = if (let ScopeKind.FUNC_BODY <- scope) { true } else { false }
+        for ((kind, decl) in declarations) {
+            for (mod in mods where !local || IsModifierAllowed(kind, scope, mod)) {
+                let word = TokenKindLiteral(mod)
+                if (!sameRepeats("${prefix}${word} ${word} ${decl}${suffix}")) { failedRepeats++ }
+                repeats++
+            }
+        }
         for ((kind, decl) in declarations) {
             for (second in mods where IsModifierAllowed(kind, scope, second)) {
                 let conflicts = GetConflictingModifiers(kind, scope, second).data
@@ -187,14 +239,16 @@ private func modifierPairs(): Int64 {
         }
     }
     println("modifier pairs=${count} failed=${failed}")
-    return failed
+    println("repeated modifiers=${repeats} failed=${failedRepeats}")
+    return failed + failedRepeats
 }
 
 main(): Int64 {
     let cases = [("params", "public x: T"), ("params", "protected x: T"), ("params", "private x: T"),
         ("params", "internal x: T"), ("params", "mut x: T"), ("params", "inout x: T"), ("params", "public: T"),
         ("primary", "public x: T"), ("primary", "private var x: T"), ("primary", "public let x: T"),
-        ("params", "x: T; y: U"), ("params", "x: T\ny: U"), ("params", ";x: T;; y: U, z: V,"),
+        ("params", "public public x: T"), ("primary", "public public x: T"), ("primary", "public public let x: T"),
+        ("primary", "public private public let x: T"), ("params", "x: T; y: U"), ("params", "x: T\ny: U"), ("params", ";x: T;; y: U, z: V,"),
         ("params", "x: T, y: U; z: V"), ("params", "x: T, y: U\nz: V"),
         ("fragment", "@OverflowWrapping { => 1 }"), ("fragment", "@OverflowThrowing { => 1 }"),
         ("fragment", "@OverflowSaturating { => 1 }"), ("fragment", "@OverflowWrapping func f() {}"),
@@ -234,7 +288,23 @@ main(): Int64 {
         ("platform", "specific class C { common func f(): Unit }"),
         ("common", "common class C { init() {}; common func f(): Unit }"),
         ("platform", "struct S { public specific var v: T }"), ("platform", "enum E { A; specific func f() {} }"),
-        ("common", "interface I { common prop p: T }"), ("platform", "class C { specific init() {} }")]
+        ("common", "interface I { common prop p: T }"), ("platform", "class C { specific init() {} }"),
+        ("file", "private private foreign {}"), ("file", "private private private foreign {}"),
+        ("file", "foreign foreign {}"), ("platform", "common common foreign {}"),
+        ("file", "const const foreign {}"), ("file", "private foreign {}"),
+        ("file", "private private foreign { var v: T; var w: T }"),
+        ("file", "private private foreign { private func f(): Unit }"),
+        ("file", "foreign { private private func f(): Unit }"), ("file", "private public private func f() {}"),
+        ("file", "func f() { unsafe const func g() {} }"), ("file", "const const x = 1"), ("file", "private private features { x.y }"),
+        ("platform", "common foreign { class C {} }"), ("common", "common foreign { class C {} }"),
+        ("platform", "common class C {}"), ("common", "common class C {}"), ("common", "common struct S {}"),
+        ("common", "foreign { common class C {} }"), ("common", "common foreign { class C {}; class D { init() {} } }"),
+        ("common", "common class C { func f() {} }"), ("common", "common class C { ~init() {} }"),
+        ("common", "common class C { static init() {} }"), ("common", "common class C { C() {} }"),
+        ("common", "common class C { @M init() {} }"), ("common", "common class C { @Deprecated init() {} }"),
+        ("common", "private common class C {}"), ("common", "common interface I {}"),
+        ("common", "class C {}"), ("platform", "specific class C {}"), ("platform", "specific foreign { class C {} }"),
+        ("platform", "common class C { specific func f() {} }")]
     var failed = 0
     for ((mode, code) in cases) {
         if (!compare(mode, code)) { failed++ }

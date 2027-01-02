@@ -21,6 +21,23 @@ extend ParserCore {
         if (!options.compileCommon && !options.compilePlatform) { return }
         if (!outer.has(K.SPECIFIC) && (member.has(K.SPECIFIC) || (member.has(K.COMMON) && !outer.has(K.COMMON)))) {
             errorAt(events[marker].index, "multiplatform member does not match enclosing declaration")
+            outer.mismatched = true
+        }
+    }
+
+    // A macro may replace its input, so an expanded member does not count as a constructor.
+    func constructorDeclared(marker: Int64, owner: Option<DeclModifiers>): Unit {
+        for (i in marker + 1..events.size) {
+            if (let S.MacroCall <- events[i].node) { return }
+        }
+        if (let Some(outer) <- owner) { outer.constructed = true }
+    }
+
+    // A mismatched member already invalidates the declaration in the compiler.
+    func checkConstructor(mods: DeclModifiers): Unit {
+        if (!options.compileCommon && !options.compilePlatform) { return }
+        if (mods.has(K.COMMON) && !mods.constructed && !mods.mismatched) {
+            errorAt(mods.name, "common type requires a constructor")
         }
     }
 

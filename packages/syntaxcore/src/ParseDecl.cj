@@ -10,6 +10,7 @@ extend ParserCore {
             let mods = DeclModifiers()
             if (scope == K.FOREIGN && let Some(prefix) <- parent) {
                 mods.rows.add(all: prefix.rows)
+                mods.read.add(all: prefix.read)
                 mods.arkTS = prefix.arkTS
             }
             modifiers(mods)
@@ -69,11 +70,14 @@ extend ParserCore {
             else if (op == K.FOREIGN) { retag(m, S.ForeignBlock); foreignBlock(mods) }
             else if (op == K.INIT || op == K.BITNOT) {
                 retag(m, if (op == K.INIT) { S.Constructor } else { S.Finalizer })
+                if (op == K.INIT) { constructorDeclared(m, parent) }
                 eat(K.BITNOT); expect(K.INIT); signature(optional: commonDecl && op == K.INIT, kind: op)
             } else if (op == K.IDENTIFIER && text() == "globalAsm" && peek(1) == K.LPAREN) {
                 retag(m, S.GlobalAsm); assembly()
             } else if ((scope == K.CLASS || scope == K.STRUCT || scope == K.SENTINEL) && isName(op) && peek(1) == K.LPAREN) {
-                retag(m, S.PrimaryConstructor); name(); signature(optional: commonDecl, kind: K.IDENTIFIER)
+                retag(m, S.PrimaryConstructor)
+                if (let Some(outer) <- parent && text() == input.raw(outer.name)) { constructorDeclared(m, parent) }
+                name(); signature(optional: commonDecl, kind: K.IDENTIFIER)
             } else { error("expected declaration"); bump() }
         }
         finish()
@@ -145,11 +149,13 @@ extend ParserCore {
         retag(m, if (op == K.STRUCT) { S.StructDecl } else if (op == K.CLASS) { S.ClassDecl }
             else if (op == K.INTERFACE) { S.InterfaceDecl } else if (op == K.ENUM) { S.EnumDecl } else { S.ExtendDecl })
         bump()
+        mods.name = cursor.index
         if (op != K.EXTEND) { name() }
         if (k == K.LT) { typeArgs(true) }
         if (op == K.EXTEND) { parseType() }
         if (k == K.UPPERBOUND) { bounds() }
         constraints()
         members(op, mods)
+        if (op == K.CLASS || op == K.STRUCT) { checkConstructor(mods) }
     }
 }

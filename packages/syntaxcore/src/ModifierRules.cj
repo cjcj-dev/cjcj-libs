@@ -102,7 +102,12 @@ public struct ModifierRules {
 internal class DeclModifiers {
     let rows = ArrayList<Int64>()
     let kinds = HashMap<Int64, K>()
+    // Every kind read so far, including a foreign block prefix and invalid modifiers.
+    let read = HashSet<Int64>()
     var arkTS = false
+    var name = 0
+    var constructed = false
+    var mismatched = false
     func has(kind: K): Bool { kinds.contains(kind.code) }
 }
 
@@ -117,7 +122,7 @@ extend ParserCore {
         if (TokenSpec.contextual(k) && (peek(1) == K.LPAREN || peek(1) == K.LCURL)) { return false }
         if (k == K.CONST) {
             let next = peek(1)
-            return next == K.FUNC || next == K.INIT || (isName(next) && peek(2) == K.LPAREN) ||
+            return next == K.CONST || next == K.FUNC || next == K.INIT || (isName(next) && peek(2) == K.LPAREN) ||
                 (ModifierRules.modifier(next) && peek(2) != K.ASSIGN && peek(2) != K.COLON)
         }
         if (k == K.FOREIGN && peek(1) == K.LCURL) { return false }
@@ -134,27 +139,30 @@ extend ParserCore {
         if (!modifierAhead()) { return }
         start(S.Modifiers)
         while (modifierAhead()) {
-            mods.rows.add(cursor.index)
+            readModifier(mods)
             bump()
         }
         finish()
     }
 
+    // The compiler rejects repeats while reading, before it knows the declaration kind.
+    func readModifier(mods: DeclModifiers): Unit {
+        if (!mods.read.add(modifierKind(cursor.index).code)) { errorAt(cursor.index, "duplicate modifier") }
+        mods.rows.add(cursor.index)
+    }
+
     func checkModifiers(mods: DeclModifiers, scope: K, marker: Int64): Unit {
         // Foreign blocks supply a prefix, not a declaration kind. Check the prefix
         // in source order against each enclosed declaration, without replaying tokens.
-        if (k == K.FOREIGN) { mods.rows.add(cursor.index); return }
+        if (k == K.FOREIGN) { readModifier(mods); return }
         if (TokenSpec.contextual(k) && peek(1) == K.LCURL) { return }
-        if (k == K.CONST) { mods.rows.add(cursor.index) }
+        if (k == K.CONST) { readModifier(mods) }
         let js = hasAnnotation(marker, "JS")
         let seen = mods.kinds
         for (i in mods.rows) {
             let mod = modifierKind(i)
-            if (seen.contains(mod.code)) {
-                errorAt(i, "duplicate modifier")
-                continue
-            }
-            if ((mod == K.COMMON || mod == K.SPECIFIC) && !options.compileCommon && !options.compilePlatform) {
+            if ((mod == K.COMMON || mod == K.SPECIFIC) && !seen.contains(mod.code) &&
+                !options.compileCommon && !options.compilePlatform) {
                 errorAt(i, "multiplatform declarations are disabled")
             }
             if (!ModifierRules.allowed(mod, k, scope)) {
@@ -163,7 +171,7 @@ extend ParserCore {
             }
             // Only distinct kinds enter this loop, bounded by the modifier vocabulary.
             for ((_, prior) in seen) {
-                if (!ModifierRules.conflict(mod, prior, k, scope)) { continue }
+                if (mod == prior || !ModifierRules.conflict(mod, prior, k, scope)) { continue }
                 if (mod == K.FOREIGN || prior == K.FOREIGN) {
                     let other = if (mod == K.FOREIGN) { prior } else { mod }
                     if (ModifierRules.access(other) && (js || (k == K.FUNC && mods.arkTS && other != K.PRIVATE))) {

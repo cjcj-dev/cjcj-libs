@@ -52,6 +52,7 @@ extra input.
 * `compileCommon` and `compilePlatform` default to `false`. Enabling either
   admits `common` and `specific` modifiers. The contextual spelling `platform`
   is also accepted for `specific` without reserving it as an identifier.
+  A `common` class or struct must then declare a constructor.
 
 The event stream is in tree order:
 

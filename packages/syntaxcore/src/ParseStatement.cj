@@ -15,7 +15,7 @@ extend ParserCore {
         start(S.Statement)
         if (!eat(K.SEMI)) {
             while (builtin() && !annotatedLambda()) { annotation() }
-            if (k == K.LET || k == K.VAR || k == K.CONST || k == K.FUNC || (k == K.UNSAFE && peek(1) == K.FUNC) ||
+            if (k == K.LET || k == K.VAR || k == K.CONST || k == K.FUNC || (k == K.UNSAFE && peek(1) != K.LCURL) ||
                 localModifier() || (k == K.AT && !builtin() && annotatedDecl())) {
                 declaration(scope: K.FUNC)
             } else { expr(0) }

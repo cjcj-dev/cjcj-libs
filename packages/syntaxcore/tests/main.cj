@@ -404,6 +404,38 @@ private func foreignBlocks(): Bool {
         rejects("foreign { private func f(): Unit }", E.File)
 }
 
+private func repeatedModifiers(): Bool {
+    for ((code, count) in [("private private foreign {}", 1), ("private private private foreign {}", 2),
+        ("foreign foreign {}", 1), ("const const foreign {}", 1), ("private foreign {}", 0),
+        ("private private foreign { var v: T; var w: T }", 1), ("static static func f() {}", 1),
+        ("foreign { private private var v: T }", 1), ("const const x = 1", 1)]) {
+        var repeats = 0
+        for (d in parseText(Source(code), E.File).diagnostics where d.message == "duplicate modifier") { repeats++ }
+        if (repeats != count) { return false }
+    }
+    return true
+}
+
+private func commonConstructors(): Bool {
+    for (opts in [ParserOptions(compileCommon: true), ParserOptions(compilePlatform: true)]) {
+        for (kind in ["class", "struct"]) {
+            if (!rejects("common ${kind} C {}", E.File, opts: opts) ||
+                !rejects("common ${kind} C { func f() {} }", E.File, opts: opts) ||
+                !rejects("common ${kind} C { @M init() {} }", E.File, opts: opts) ||
+                !rejects("common ${kind} C { D() {} }", E.File, opts: opts) ||
+                rejects("common ${kind} C { init() {} }", E.File, opts: opts) ||
+                rejects("common ${kind} C { C() {} }", E.File, opts: opts) ||
+                rejects("specific ${kind} C {}", E.File, opts: opts) ||
+                rejects("${kind} C {}", E.File, opts: opts)) { return false }
+        }
+        if (!rejects("common foreign { class C {} }", E.File, opts: opts) ||
+            !rejects("common class C { ~init() {} }", E.File, opts: opts) ||
+            rejects("common foreign {}", E.File, opts: opts) ||
+            rejects("common interface I {}", E.File, opts: opts)) { return false }
+    }
+    return true
+}
+
 private func trivia(): Bool {
     let code = "\t/* a /* b */ c */\r\nlet x = 1 // tail\r\n  "
     let result = parseText(Source(code), E.File)
@@ -544,7 +576,8 @@ main(): Int64 {
             rejects("package a\nfeatures { x.y }", E.File) && rejects("import a.b\nfeatures { x.y }", E.File) &&
             rejects("features { x.y }\nfeatures { x.z }", E.File) && rejects("features { x.y }", E.Declaration) }),
         ("multiplatform members", multiPlatformMembers), ("foreign modifiers", foreignModifiers),
-        ("foreign blocks", foreignBlocks),
+        ("foreign blocks", foreignBlocks), ("repeated modifiers", repeatedModifiers),
+        ("common constructors", commonConstructors),
         ("pattern", { => clean("Some((a, _: Int64))", E.Pattern) }),
         ("statement", { => clean("if (let Some(x) <- y) { return x }", E.Statement) }),
         ("parameter", { => clean("x!: Int64 = 1", E.Parameter) }),
