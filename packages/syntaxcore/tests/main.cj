@@ -609,12 +609,23 @@ private func classHeaderRecovery(): Bool {
         recoveredFile("class C\nglobalAsm(\"nop\")", "(class(members))(globalAsm)", ["expected '{'"], missing: [T.LCURL])
 }
 
+private func memberAfterEllipsis(member: String, expected: String): Bool {
+    let header = "class H {\nfunc f(x: Int64, ..."
+    let prefix = "(class(members(func(params(param(type(primitive)))(param)))"
+    for (sep in ["\n", " "]) {
+        if (!recoveredFile(header + sep + member + "\n}", prefix + expected + "))",
+            ["expected ')'", "expected return type"], missing: [T.RPAREN, T.COLON])) { return false }
+    }
+    return true
+}
+
 private func ellipsisRecovery(): Bool {
     let methods = "(func(params(param(type(primitive))))(type(primitive)))(func(params)(type(primitive))(block))"
     return recoveredFile("class H {\nfunc f(...x: Int64): Unit\nfunc after(): Unit {}\n}",
         "(class(members" + methods + "))", ["expected ')'"]) &&
         recoveredFile("func f(...x: Int64, y: Int64): Unit {}",
             "(func(params(param(type(primitive)))(param(type(primitive))))(type(primitive))(block))", ["expected ')'"]) &&
+        recoveredFile("func f(...public: Int64) {}", "(func(params(param(type(primitive))))(block))", ["expected ')'"]) &&
         clean("foreign { func f(x: Int64, ...): Unit }", E.File)
 }
 
@@ -629,6 +640,8 @@ private func constraintRecovery(): Bool {
 main(): Int64 {
     let cases: Array<(String, () -> Bool)> = [
         ("parameter modifiers", parameterModifiers), ("parameter separators", parameterSeparators),
+        ("macro parameter after ellipsis", { => expansion("...\ny: U", MacroScope.Parameters,
+            "(param)(param(type(refType)))") }),
         ("annotated lambdas", annotatedLambdas), ("import order", importOrder),
         ("private common function", { => rejects("private common func f(): Unit", E.File,
             opts: ParserOptions(compileCommon: true)) }), ("multiplatform conflicts", multiPlatformConflicts),
@@ -672,6 +685,9 @@ main(): Int64 {
         ("adjacent macro operators", joinedOperators), ("imported holes", importedHoles),
         ("macro parameter", macroParam), ("recovery", recovery),
         ("class header recovery", classHeaderRecovery), ("ellipsis recovery", ellipsisRecovery),
+        ("modified method after ellipsis", { => memberAfterEllipsis("public func after(): Unit {}",
+            "(func(mods)(params)(type(primitive))(block))") }),
+        ("primary constructor after ellipsis", { => memberAfterEllipsis("H() {}", "(primary(params)(block))") }),
         ("constraint recovery", constraintRecovery),
         ("nested generics", { => clean("Array<Array<Int64>>", E.Type) }),
         ("generic rollback", { => clean("a < b ?? c", E.Expression) && clean("a < (b >> c)", E.Expression) }),

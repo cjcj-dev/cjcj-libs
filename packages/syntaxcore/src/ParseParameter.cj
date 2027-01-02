@@ -31,7 +31,7 @@ extend ParserCore {
         if (!complete && eat(K.ELLIPSIS)) {
             // Keep the stray name and its type in this parameter so the
             // closing parenthesis and return type stay with the signature.
-            if (isName(k)) {
+            if (ellipsisNameAhead()) {
                 error("expected ')'")
                 bump()
                 if (eat(K.COLON)) { parseType() }
@@ -59,6 +59,14 @@ extend ParserCore {
             }
         }
         finish()
+    }
+
+    private func ellipsisNameAhead(): Bool {
+        // A newline can separate macro parameters or start the next declaration.
+        if (nl || !isName(k)) { return false }
+        let next = peek(1)
+        if (TokenSpec.contextual(k)) { return next == K.COLON || next == K.RPAREN || next == K.COMMA }
+        return next != K.LPAREN && !modifierAhead()
     }
 
     private func parameterModifiers(primary: Bool): Unit {
